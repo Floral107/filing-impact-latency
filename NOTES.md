@@ -387,3 +387,69 @@ pinning that it still detects the autocorrelation the band deliberately ignores.
 from normal theory: the ~12% scaling gap only shows up if the null simulation
 preserves the actual serial correlation. An IID resampling would silently
 reproduce sqrt(tau) and hand back a mis-calibrated k.
+
+### Step 3 — The null simulation (the result that reframes the project)
+
+**Method: placebo windows, not synthetic paths.** Step 2 established that any
+resampling destroying serial correlation would reproduce sqrt(tau) scaling and
+return a mis-calibrated k. So the null is built from *real* AR paths at dates
+where the filer made no 8-K (blocking +-H sessions around every 8-K, any item),
+each with its own point-in-time market model and sigma_i(1). Autocorrelation, fat
+tails and volatility clustering are preserved exactly, because it is the data.
+The residual caveat: a random window still contains uncatalogued news, so the
+false-exit rate is an upper bound on pure noise -- the safe direction for calibration.
+
+885 real Item 2.02 events, 1,223 placebo windows, 25 tickers, H=20.
+
+**1. k=2 was badly miscalibrated.** Exit rates:
+
+| k | placebo | real | excess |
+|---|---|---|---|
+| 1.5 | 35.8% | 67.6% | +31.8pp |
+| 2.0 | **17.6%** | 50.8% | +33.3pp |
+| 2.5 | 10.2% | 39.1% | +28.9pp |
+| 3.0 | 6.5% | 30.5% | +24.0pp |
+
+The SPEC's placeholder k=2 would have run a **17.6%** false-positive rate, not 5%.
+Calibrating rather than assuming was not a nicety. **k = 3.34** hits 5%, and at
+that level 25.8% of real events exit -- a 5x lift over the null.
+
+**2. My step-1 prediction of ~88% censoring was wrong; actual is 49% at k=2.** I
+computed it from terminal `|CAR_H| >= 2*sigma*sqrt(H)`, but the label is a *path
+maximum*, not a terminal value: a path can exit early while the band is still
+narrow, and with median |AR_0| = 1.35 sd many do exactly that on day 0. Different
+statistic, different answer.
+
+**3. The Brownian-bridge artifact is real, and visible.** Where exiting paths exit,
+at k=3.34:
+
+| share of exits | day 0 | 1-2 | 3-5 | 6-10 | 11-20 |
+|---|---|---|---|---|---|
+| real | **79.8%** | 11.4% | 3.9% | 1.8% | 3.1% |
+| placebo | 27.4% | 19.4% | 11.3% | 16.1% | **25.8%** |
+
+Placebo exits spread across the window with mean session 5.4; real exits pile onto
+day 0 with mean 0.9. Phase 0 predicted precisely this -- noise produces
+mid-and-late latency labels while real impact resolves immediately.
+
+**4. And that is the problem.** Decomposing the real events:
+
+| | real | placebo | excess |
+|---|---|---|---|
+| exits on day 0 | 20.6% | 1.4% | **+19.2pp** |
+| exits later | 5.2% | 3.7% | +1.5pp |
+
+Day-0 detection is almost entirely signal. **The late-resolving tail is mostly
+noise** -- only ~29% of "slow" labels carry any excess over the null.
+
+**Conclusion.** At daily resolution the latency label is ~80% zeros with a
+noise-dominated tail. Fitting a survival model to it would produce something that
+looks like a latency model and is actually a detection model -- the exact failure
+mode flagged in Phase 0 ("a magnitude model wearing a latency costume"). The
+market absorbs earnings news inside the first session, so **the target variable
+lives below the resolution of the data**.
+
+What survives: the **detection** stage is strongly learnable (5x lift over null),
+and this is a legitimate, publishable negative result about daily-resolution
+event-study latency. What it costs: latency itself cannot be modelled on v0 data,
+and intraday is not a refinement but the only route to the research question.

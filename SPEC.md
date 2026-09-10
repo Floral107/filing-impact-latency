@@ -71,7 +71,7 @@ flowchart TB
 | 1b | **Second source** | **S&P Global news**, not Yahoo. Slot reserved, built after v0. | Yahoo/`yfinance` `.news` appears to return only recent articles with no historical archive — unusable for a backtest. *To verify in Phase 1.* |
 | 2 | **Universe** | **Config parameters**, not hardcoded: `min_market_cap`, `max_market_cap`, `min_dollar_volume`, `min_price`. Defaults **$300M–$5B, >$1M/day, >$5**. | Size is a first-class experimental axis (Hong–Lim–Stein); also a feature and an eval breakdown. |
 | 3 | **Impact** | Terminal `CAR_H`, **smoothed**: mean of `CAR(0,τ)` over the last 5 days of the window. | Peak \|CAR\| is upward-biased by construction. Smoothing cuts target sd ~√5 for free. |
-| 4 | **Latency** | First τ where `\|CAR(0,τ)\| ≥ k·σᵢ(τ)`, with **σᵢ(τ) = σᵢ(1)·√τ** from the pre-event window. **k calibrated by simulation** to a 5% false-exit rate over [0,H]. | Absolute band, not `p·\|CAR_H\|` — the relative version can never censor and injects a spurious mid-window signal. Per-stock τ-scaling is *not* estimated: split-half log-corr 0.089 says it is noise, and a pooled constant is what k already is. |
+| 4 | **Latency** | First τ where `\|CAR(0,τ)\| ≥ k·σᵢ(τ)`, with **σᵢ(τ) = σᵢ(1)·√τ** from the pre-event window. **k = 3.34**, calibrated on placebo windows to a 5% false-exit rate over [0,H]. | Absolute band, not `p·\|CAR_H\|` — the relative version can never censor and injects a spurious mid-window signal. Per-stock τ-scaling is *not* estimated: split-half log-corr 0.089 says it is noise, and a pooled constant is what k already is. |
 | 5 | **Time unit** | **Elapsed trading hours.** Overnight/weekends do not count. v0 daily bars → durations in multiples of 6.5h. | Storing hours now means v1 intraday refines resolution with no schema change and no relabelling. |
 | 6 | **Horizon H** | **20 trading days (130 trading hours).** Sensitivity at {5, 20, 60}. | Noise grows σ√H while impact does not; 20d balances coverage against the noise floor and contamination risk. |
 | 7 | **No-impact class** | **Right-censored at H.** One survival model, not two stages. | "No impact" and "unresolved" are the same observation. Two-stage returns only if the KM gate fires. |
@@ -102,6 +102,19 @@ flowchart TB
 | Mixture-cure survival model | Conditional on the KM gate | Phase 4 |
 
 ## Known limitations we cannot fix
+
+**Daily resolution cannot answer the research question.** Measured against a
+placebo null (step 3): at the calibrated k, **79.8% of detected real events
+resolve on day 0**, and the late-resolving tail is mostly noise — real events
+exit late at 5.2% versus 3.7% for placebo windows, so only ~29% of "slow" labels
+carry signal. The latency label at daily resolution is ~80% zeros with a
+noise-dominated tail. A survival model fitted to it would learn *whether there
+was a large day-0 move*, which is detection wearing a latency costume — exactly
+the Phase 0 failure mode. **Intraday resolution is not a v1 refinement; it is the
+only way to measure the target variable.** What v0 can honestly deliver is the
+detection stage (real 25.8% vs placebo 5.0% at k=3.34 — a 5x lift) plus this
+negative result.
+
 
 **The universe is survivors-only.** Neither free source serves delisted price
 history: yfinance returns nothing for TWTR, SIVB or FRC. EDGAR enumerates events
