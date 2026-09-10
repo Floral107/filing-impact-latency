@@ -94,3 +94,49 @@ identical — the gap is invisible at daily resolution. It only bites when the r
 and the filing straddle a session boundary (roughly the 8.7% in-session cases), or at
 v1 intraday resolution. EX-99.1 timestamp parsing is therefore a **v1** task, not a
 v0 blocker.
+
+### Step 3 — Survivorship-free event enumeration
+
+**Rejected mid-step: `form.idx`.** It is fixed-width, and its header row is *not*
+aligned with its data rows (`Company Name` at offset 12 in the header, 17 in the
+data). Deriving offsets from the header silently mis-slices every field. Rather
+than hardcode brittle per-year widths, switched to the sibling **`master.idx`** —
+identical rows, pipe-delimited. Simplification, not a fix on top of a fix.
+
+**The survivorship measurement.** Distinct CIKs filing 8-Ks per year, checked
+against today's `company_tickers.json` (8,013 CIKs):
+
+| year | 8-K filers | still listed | vanished | gap |
+|---|---|---|---|---|
+| 2005 | 13,452 | 1,898 | 11,554 | **85.9%** |
+| 2010 | 9,130 | 2,325 | 6,805 | 74.5% |
+| 2015 | 7,826 | 2,893 | 4,933 | 63.0% |
+| 2020 | 7,012 | 3,766 | 3,246 | 46.3% |
+
+In events rather than companies: of 116,283 8-K filings in 2005, only 22,729 come
+from companies still listed today — **80.5% of the events would have silently
+disappeared** had we built the universe from the ticker file.
+
+**Caveat — this is an upper bound.** The 8-K filer count includes trusts, SPVs,
+ABS issuers and shells that were never listed equities and were never in scope.
+The true gap for listed operating companies is smaller, and measuring it requires
+a point-in-time listed-equity universe, which is precisely what EDGAR does not give
+us. Treat 85.9% as "the naive approach is badly wrong", not as the exact figure.
+
+**Direction of the bias.** Firms that vanish are disproportionately small,
+distressed and thinly covered — which by Hong, Lim & Stein (2000) are exactly the
+firms whose information diffuses *slowest*. Survivorship therefore removes the
+long-latency events preferentially: it **biases latency estimates downward** and
+understates their variance. The market would look faster and more uniform than it is.
+
+**Mitigation and what stays broken.** Enumeration is fixed: `master.idx` is a
+historical record and includes the dead. What is not fixed is *prices* — a delisted
+company has no ticker in `submissions.tickers`, so we cannot fetch its bars.
+Whether the gap can actually be closed depends on S&P Global's security master
+carrying historical identifiers and delisted price history. Deferred to the price
+step, and recorded in SPEC.md as an open item rather than a solved one.
+
+**CIK→ticker failure mode, quantified.** `company_tickers.json` holds 10,407 ticker
+entries across 8,013 distinct CIKs — ~2,400 CIKs carry more than one ticker (dual
+share classes). The mapping is one-to-many in both directions over time, so it can
+never be a dict lookup.

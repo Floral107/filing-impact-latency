@@ -74,6 +74,8 @@ flowchart TB
 | 4 | **Latency** | First τ where `\|CAR(0,τ)\| ≥ k·σᵢ(τ)`, σᵢ from the pre-event bootstrap. **k calibrated by simulation** to a 5% false-exit rate over [0,H]. | Absolute band, not `p·\|CAR_H\|` — the relative version can never censor and injects a spurious mid-window signal. |
 | 5 | **Time unit** | **Elapsed trading hours.** Overnight/weekends do not count. v0 daily bars → durations in multiples of 6.5h. | Storing hours now means v1 intraday refines resolution with no schema change and no relabelling. |
 | 6 | **Horizon H** | **20 trading days (130 trading hours).** Sensitivity at {5, 20, 60}. | Noise grows σ√H while impact does not; 20d balances coverage against the noise floor and contamination risk. |
+| 8 | **Study period** | **2003-01-01 onwards.** | `acceptanceDateTime` is a midnight placeholder before then: 100% placeholder through 2001, 28% in 2002, 0% from 2003. |
+| 9 | **Event enumeration** | `full-index/{y}/QTR{q}/**master.idx**`, not `company_tickers.json`. | The ticker file is a snapshot of survivors; 85.9% of 2005 8-K filers are absent from it. |
 | 7 | **No-impact class** | **Right-censored at H.** One survival model, not two stages. | "No impact" and "unresolved" are the same observation. Two-stage returns only if the KM gate fires. |
 
 **Sensitivity axes** (Phase 2c): `k` (or target false-exit rate) × `H`. Not `p` — that constant no longer exists.
@@ -91,6 +93,7 @@ flowchart TB
 | Item | Why deferred | Revisit at |
 |---|---|---|
 | **Press-release vs filing timestamp gap.** For 2.02 the wire release precedes the 8-K, so `acceptanceDateTime` ≠ information time. Biases latency toward zero. Candidate fix: parse the timestamp in EX-99.1. | Architecture-neutral; needs real filings to size the problem. | Phase 1 |
+| **Prices for delisted tickers.** EDGAR enumerates events survivorship-free, but `submissions.tickers` is current-only, so a dead company has no ticker to price. Check whether S&P Global's security master carries historical identifiers and delisted price history. | Blocks closing the survivorship gap, not the v0 pipeline | Phase 1 prices |
 | News source integration | v0 must work on one clean source first | after v0 |
 | Intraday bars; Alpaca free tier is IEX-only (~2-3% of volume) | Unknown whether IEX coverage is adequate for mid-caps | v1 |
 | Fama-French 3/5-factor vs single-factor market model | Only matters if residuals show factor structure | Phase 2a |

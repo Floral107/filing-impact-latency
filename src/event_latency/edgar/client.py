@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlparse
 
@@ -41,21 +42,29 @@ class EdgarClient:
             timeout=30.0,
         )
 
-    def get_json(self, url: str) -> Any:
-        """Return parsed JSON for `url`, fetching only on a cache miss."""
+    def fetch(self, url: str, validate: Callable[[str], Any]) -> str:
+        """Return the body of `url`, fetching only on a cache miss.
+
+        `validate` must raise on a response that is not the thing we asked for.
+        It runs BEFORE anything is written, because SEC serves an HTML error
+        page with a normal status code -- cached once, it would be read back
+        forever and the fetch would never be retried.
+        """
         path = self._cache_path(url)
         if path.exists():
-            return json.loads(path.read_text(encoding="utf-8"))
+            return path.read_text(encoding="utf-8")
 
         self._throttle()
         response = self._client.get(url)
         response.raise_for_status()
-        data = response.json()  # parse BEFORE writing: an HTML error page must
-                                # fail here rather than poison the cache forever
+        validate(response.text)
 
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(response.text, encoding="utf-8")
-        return data
+        return response.text
+
+    def get_json(self, url: str) -> Any:
+        return json.loads(self.fetch(url, json.loads))
 
     def submissions(self, cik: int) -> Any:
         """Filing history for one CIK.
