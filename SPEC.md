@@ -75,10 +75,13 @@ flowchart TB
 | 5 | **Time unit** | **Elapsed trading hours.** Overnight/weekends do not count. v0 daily bars → durations in multiples of 6.5h. | Storing hours now means v1 intraday refines resolution with no schema change and no relabelling. |
 | 6 | **Horizon H** | **20 trading days (130 trading hours).** Sensitivity at {5, 20, 60}. | Noise grows σ√H while impact does not; 20d balances coverage against the noise floor and contamination risk. |
 | 7 | **No-impact class** | **Right-censored at H.** One survival model, not two stages. | "No impact" and "unresolved" are the same observation. Two-stage returns only if the KM gate fires. |
-| 8 | **Study period** | **2015-01-01 – 2026 primary**; 2003–2014 available as a robustness check only. | 2003 is the technical floor (`acceptanceDateTime` is a midnight placeholder before it), but survivorship worsens going back — 85.9% of 2005's 8-K filers are gone vs 46.3% of 2020's. |
+| 8 | **Study period** | **v1 intraday: 2023-10 onwards** (the hourly window, ~50,000 events). Daily: **2015-01-01 – 2026**; 2003–2014 available as a robustness check only. | 2003 is the technical floor (`acceptanceDateTime` is a midnight placeholder before it), but survivorship worsens going back — 85.9% of 2005's 8-K filers are gone vs 46.3% of 2020's. |
 | 9 | **Event enumeration** | `full-index/{y}/QTR{q}/**master.idx**`, not `company_tickers.json`. | The ticker file is a snapshot of survivors; 85.9% of 2005 8-K filers are absent from it. |
-| 10 | **Price source** | **yfinance** daily, split- and dividend-adjusted, cached to Parquet. Alpaca reserved for v1 intraday. | Alpaca has no data before 2016 on *any* plan, and its free tier serves the `iex` feed (~2.5% of volume), so daily closes are not official closing-auction prices. |
+| 10 | **Price source** | **yfinance**: daily (full history) + **hourly (730-day rolling window)**, split- and dividend-adjusted, cached to Parquet. Alpaca rejected for intraday too. | Alpaca has no data before 2016 on *any* plan, and its free tier serves the `iex` feed (~2.5% of volume), so daily closes are not official closing-auction prices. |
 | 11 | **Ticker-reuse guard** | An event is usable only if its ticker has >=250 trading days of history *before* t0. | Delisted tickers get reassigned. "BBBY" today returns 38 bars from 2026 with no error; joining a 2019 event to it prices the wrong company. |
+
+| 12 | **Intraday bars** | **Hourly**, 7 bars/session. Cache accumulates across fetches and rescales on splits. | Yahoo serves 730 days and refuses older ranges; the window slides, so uncached history is lost permanently. |
+| 13 | **Intraday noise band** | Per-slot **cumulative variance profile**, not `σ·√n`. | Slot 0 carries the overnight gap (~17.5h of calendar risk in one bar) and the last slot spans 30 min. Bars are not exchangeable. |
 
 **Sensitivity axes** (Phase 2c): `k` (or target false-exit rate) × `H`. Not `p` — that constant no longer exists.
 

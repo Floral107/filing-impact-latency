@@ -453,3 +453,55 @@ What survives: the **detection** stage is strongly learnable (5x lift over null)
 and this is a legitimate, publishable negative result about daily-resolution
 event-study latency. What it costs: latency itself cannot be modelled on v0 data,
 and intraday is not a refinement but the only route to the research question.
+
+### Step 4 — Pivot to intraday: the data survey
+
+Step 3 showed the target variable lives below daily resolution. Decision taken:
+pivot to intraday rather than settle for the detection model. Before buying data,
+established what is obtainable free.
+
+**yfinance intraday limits, measured not assumed:**
+
+| interval | span obtained | usable? |
+|---|---|---|
+| 1m | 9 days | no |
+| 5m / 15m / 30m | 86 days | no |
+| **60m** | **1,064 days (~2.9 years)** | **yes** |
+| 1d | 11,794 days | (v0) |
+
+**Hourly is the sweet spot, and it is exactly SPEC decision 5's unit.** 7 bars per
+6.5-hour session. 11 of 12 sampled tickers returned data, median span 1,064 days.
+**~50,000 Item 2.02 events** fall inside the window (30.2% of the 2015+ sample).
+
+**730 days is a hard rolling cap**, not a default: Yahoo refuses older ranges
+outright. The window slides forward, so *history we do not capture is lost
+permanently*. The cache is the archive, and `hourly_bars` merges each fetch into
+it rather than replacing it. **This is time-sensitive** -- every week we wait,
+a week of the oldest data becomes unreachable.
+
+**Split adjustment verified** (having got this wrong once on daily bars): BTAI's
+1-for-16 reverse split shows as a 14.8% day-over-day move in the hourly series,
+not 1500%. LODE likewise. Adjusted.
+
+**The merge-across-a-split trap.** Cached bars were adjusted as of their fetch
+date; a later fetch re-adjusts the whole series, so naive concatenation puts a
+fake jump at the seam. `_merge` measures the adjustment change on the overlap the
+two fetches share and rescales the older part by it -- self-correcting, no split
+calendar needed. Tested with a synthetic 4:1 re-adjustment.
+
+**Free intraday liquidity signal.** Thin names return fewer than 7 bars/session
+(NATH 5.0, HNNA 4.4, TXMD 6.2) because they do not trade every hour. Bars per
+session is a direct, cheap measure of intraday liquidity, and it is exactly the
+population where hourly labels will be least trustworthy.
+
+**The problem this creates for step 5.** Hourly bars are *not exchangeable*.
+Slot 0 carries the overnight gap -- one bar of elapsed trading time holding ~17.5
+hours of calendar risk -- and the last slot spans only 30 minutes. Intraday
+volatility is also U-shaped. So `sigma*sqrt(n)` is wrong here in a much bigger way
+than the ~12% seen on daily bars, and the band must be built from a **per-slot
+cumulative variance profile**:
+
+    sigma(n) = sqrt( sum of per-slot variances over the first n bars after t0 )
+
+which reduces to sigma*sqrt(n) when slots are homoskedastic. `slot_of_day`
+exposes the position needed to estimate it.
