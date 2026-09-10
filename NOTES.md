@@ -84,6 +84,14 @@ the press-release risk from Phase 0.
 
 Median 2.02 acceptance: **16:22 ET**, 22 minutes after the close.
 
+> **Corrected in step 5.** This table came from 15 filers skewed micro-cap by the
+> sampling method, and I flagged it at the time as needing a re-check. It did. On
+> 3,115 events from 150 random listed CIKs the *outside-session* total holds
+> (85.4% vs 89.4%) but the split between the two modes is quite different:
+> pre-market is **39.8%**, not 18.9%, and after-close **45.6%**, not 70.5%. The
+> corrected figures are in step 5 and are the ones that matter, because the
+> pre/post-close mix is what drives the day-0 mapping.
+
 **Consequence.** 89.4% of earnings 8-Ks land outside the trading session, so the
 first tradeable moment is the next session's open. Event day 0 must be defined as
 *the first trading session beginning after t0* — not the calendar day of t0.
@@ -183,3 +191,60 @@ is usable only if its ticker has a full estimation window of history *before* t0
 This was already required to fit the market model — making it an explicit check
 rather than an assumption means it doubles as the reuse guard, and BBBY fails it
 automatically. Simplification rather than a second mechanism.
+
+### Step 5 — The event table (Phase 1 complete)
+
+**Simplification: `master.idx` does not build the sample.** It is the
+survivorship-free enumerator, but delisted companies cannot be priced on any
+source we have, so the universe collapses to survivors at the price join
+regardless. Enumerating companies we can never use would cost ~10x the requests
+for nothing. `index.py` stays as the module that *measured* the loss; discovery
+for the actual sample runs off `company_tickers.json` + the submissions API.
+
+**A real API flaw found by my own measurement script.** `events_for_cik(item="")`
+returned zero events while looking like "no filter" — `item_codes("")` is `[]`, so
+`"" in []` is False. Changed to `item=None` for no filter, with a regression test
+that pins all three cases including the empty-string trap.
+
+**The funnel**, 150 random currently-listed CIKs, 2015-01-01 onwards:
+
+| stage | count | kept |
+|---|---|---|
+| CIKs sampled (listed today) | 150 | |
+| ...that file Item 2.02 8-Ks | 83 | 55.3% |
+| 8-K filings since 2015 (any item) | 10,564 | |
+| ...carrying Item 2.02 | 3,115 | 29.5% |
+| ...ticker has price history | 3,115 | 100.0% |
+| ...has 250d window before t0 (reuse guard) | 3,007 | 96.5% |
+| ...day 0 resolvable = **usable events** | **3,007** | 100.0% |
+
+36.2 events per filing company over ~11 years — 3.3/year, consistent with quarterly
+earnings and a sanity check that we are not double-counting amendments (8-K/A is a
+distinct form string and is excluded).
+
+**Extrapolated to all 8,013 listed CIKs: ~160,000 usable Item 2.02 events.**
+Before any market-cap or liquidity filter, so the mid-cap band will cut it
+substantially — but sample size is not going to be this project's problem.
+
+**Corrected acceptance-time distribution** (n=3,115, vs step 2's n=403):
+
+| | step 2 (15 filers) | step 5 (150 CIKs) |
+|---|---|---|
+| pre-market <09:30 | 18.9% | **39.8%** |
+| in session | 8.7% | 9.6% |
+| after close 16:00–17:30 | 70.5% | **45.6%** |
+| late >17:30 | 2.0% | 4.9% |
+
+The bimodal shape is real and the outside-session total barely moves, but
+pre-market releases are twice as common as the thin sample implied.
+
+**An accidental verification of the day-0 logic.** Timing implies 39.8% + 9.6% =
+49.4% of events should map to a same-day session. The day-0 mapping, computed
+independently through each ticker's own trading calendar, produced **49.9%**. Two
+routes to the same number.
+
+**Not built, deliberately: the market-cap filter.** Decision 2 specifies a
+$300M–$5B band, but `yfinance.info["marketCap"]` is *current* market cap — using it
+to filter a 2016 event is look-ahead bias, precisely the Phase 3 refusal. Point-in-time
+market cap needs shares outstanding from XBRL (`dei:EntityCommonStockSharesOutstanding`)
+multiplied by the price at t0. That belongs with the features, not here.
