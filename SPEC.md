@@ -76,9 +76,9 @@ flowchart TB
 | 6 | **Horizon H** | **20 trading days (130 trading hours).** Sensitivity at {5, 20, 60}. | Noise grows σ√H while impact does not; 20d balances coverage against the noise floor and contamination risk. |
 | 7 | **No-impact class** | **Right-censored at H.** One survival model, not two stages. | "No impact" and "unresolved" are the same observation. Two-stage returns only if the KM gate fires. |
 | 8 | **Study period** | **2003-01-01 onwards.** | `acceptanceDateTime` is a midnight placeholder before then: 100% placeholder through 2001, 28% in 2002, 0% from 2003. |
+| 9 | **Event enumeration** | `full-index/{y}/QTR{q}/**master.idx**`, not `company_tickers.json`. | The ticker file is a snapshot of survivors; 85.9% of 2005 8-K filers are absent from it. |
 | 10 | **Price source** | **yfinance** daily, split- and dividend-adjusted, cached to Parquet. Alpaca reserved for v1 intraday. | Alpaca has no data before 2016 on *any* plan, and its free tier serves the `iex` feed (~2.5% of volume), so daily closes are not official closing-auction prices. |
 | 11 | **Ticker-reuse guard** | An event is usable only if its ticker has >=250 trading days of history *before* t0. | Delisted tickers get reassigned. "BBBY" today returns 38 bars from 2026 with no error; joining a 2019 event to it prices the wrong company. |
-| 9 | **Event enumeration** | `full-index/{y}/QTR{q}/**master.idx**`, not `company_tickers.json`. | The ticker file is a snapshot of survivors; 85.9% of 2005 8-K filers are absent from it. |
 
 **Sensitivity axes** (Phase 2c): `k` (or target false-exit rate) × `H`. Not `p` — that constant no longer exists.
 
