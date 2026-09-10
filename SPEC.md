@@ -1,0 +1,114 @@
+# SPEC — Event → Price-Impact Latency Model
+
+**Status:** Phase 0 locked, 2026-09-10. No code yet.
+
+**Problem.** For a US-listed stock, an information event arrives at `t0`. Predict the
+**latency**: how long after `t0` the abnormal price move materialises. Output is a
+distribution over elapsed time — not direction, not magnitude.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TB
+    subgraph SRC["1 · Event sources (pluggable interface)"]
+        direction LR
+        E1["<b>EDGAR</b><br/>8-K Item 2.02<br/>t0 = acceptanceDateTime<br/><i>v0 — populated</i>"]
+        E2["<b>News feed</b><br/>S&amp;P Global<br/><i>v1 — slot reserved</i>"]
+    end
+
+    E1 --> EV["<b>events</b><br/>(cik, ticker, t0, form, item)"]
+    E2 -.-> EV
+
+    UNI["<b>2 · Universe filter</b><br/>market cap band · $ volume · price<br/><i>all config parameters</i>"] --> EV
+
+    EV --> LBL
+    PX["<b>3 · Prices</b><br/>daily adjusted bars<br/>+ market index"] --> MM
+
+    subgraph LBL["4 · Label construction — the core"]
+        direction TB
+        MM["<b>Market model</b><br/>fit α,β on [-250,-30]<br/>AR = r - (α + β·r_mkt)"]
+        MM --> CAR["<b>CAR(0,τ)</b>"]
+        MM --> BAND["<b>Noise band σᵢ(τ)</b><br/>bootstrapped from<br/>pre-event CARs"]
+        BAND --> CAL["<b>Calibrate k</b><br/>simulate null paths →<br/>k s.t. false-exit rate = 5%"]
+        CAR --> EXIT{"first τ where<br/>|CAR| ≥ k·σᵢ(τ)<br/>within H?"}
+        CAL --> EXIT
+        EXIT -->|yes| OBS["<b>(τ hours, observed=1)</b>"]
+        EXIT -->|no| CEN["<b>(H hours, observed=0)</b><br/><i>= the no-impact class</i>"]
+    end
+
+    OBS --> DS
+    CEN --> DS
+
+    FEAT["<b>5 · Features</b><br/>event · firm · market state · pre-event<br/>⛔ hard assertion: source_ts &lt; t0"] --> DS
+
+    DS["<b>dataset</b><br/>(X, duration, observed)"] --> MOD
+
+    subgraph MOD["6 · Models"]
+        direction LR
+        M0["baselines<br/><i>medians</i>"] --> M1["discrete-time<br/>hazard"] --> M2["Cox / AFT"] --> M3["GBM survival"]
+    end
+
+    MOD --> EVAL["<b>7 · Evaluation</b><br/>walk-forward split · C-index · IBS<br/>calibration · <b>null test</b>"]
+
+    KM["<b>Kaplan–Meier gate</b><br/>does S(H) plateau &gt;&gt; 0?"] -.->|"yes → cure fraction<br/>two-stage returns"| MOD
+    DS --> KM
+
+    style LBL fill:#fff4e6,stroke:#d97706,stroke-width:2px
+    style FEAT fill:#fee,stroke:#c00
+    style CEN fill:#eef2ff
+    style EVAL fill:#f0fdf4
+```
+
+---
+
+## Locked decisions
+
+| # | Decision | Value | Rationale (one line) |
+|---|---|---|---|
+| 1 | **Event sources** | Two-source interface. v0 populates **EDGAR 8-K Item 2.02** only. | 2.02 has the largest \|CAR\| (best SNR) and is the exact event PEAD studies — gives a falsification test. |
+| 1b | **Second source** | **S&P Global news**, not Yahoo. Slot reserved, built after v0. | Yahoo/`yfinance` `.news` appears to return only recent articles with no historical archive — unusable for a backtest. *To verify in Phase 1.* |
+| 2 | **Universe** | **Config parameters**, not hardcoded: `min_market_cap`, `max_market_cap`, `min_dollar_volume`, `min_price`. Defaults **$300M–$5B, >$1M/day, >$5**. | Size is a first-class experimental axis (Hong–Lim–Stein); also a feature and an eval breakdown. |
+| 3 | **Impact** | Terminal `CAR_H`, **smoothed**: mean of `CAR(0,τ)` over the last 5 days of the window. | Peak \|CAR\| is upward-biased by construction. Smoothing cuts target sd ~√5 for free. |
+| 4 | **Latency** | First τ where `\|CAR(0,τ)\| ≥ k·σᵢ(τ)`, σᵢ from the pre-event bootstrap. **k calibrated by simulation** to a 5% false-exit rate over [0,H]. | Absolute band, not `p·\|CAR_H\|` — the relative version can never censor and injects a spurious mid-window signal. |
+| 5 | **Time unit** | **Elapsed trading hours.** Overnight/weekends do not count. v0 daily bars → durations in multiples of 6.5h. | Storing hours now means v1 intraday refines resolution with no schema change and no relabelling. |
+| 6 | **Horizon H** | **20 trading days (130 trading hours).** Sensitivity at {5, 20, 60}. | Noise grows σ√H while impact does not; 20d balances coverage against the noise floor and contamination risk. |
+| 7 | **No-impact class** | **Right-censored at H.** One survival model, not two stages. | "No impact" and "unresolved" are the same observation. Two-stage returns only if the KM gate fires. |
+
+**Sensitivity axes** (Phase 2c): `k` (or target false-exit rate) × `H`. Not `p` — that constant no longer exists.
+
+## Required verifications
+
+1. **Null simulation.** Pure-noise CAR paths at each stock's own σ, through the real labelling code. This is the label's null distribution; every later result is read against it.
+2. **Arcsine check.** Time-to-peak-\|CAR\| kept as a *diagnostic only*. If its distribution looks arcsine (U-shaped, mass at both ends), the events are noise.
+3. **Literature replication.** Labels must reproduce: continuation-signed drift, stronger in small caps, stronger on Fridays (DellaVigna–Pollet), stronger on congested days (Hirshleifer–Lim–Teoh).
+4. **Hand-audit 10 events** end to end, plotted, before any modelling.
+5. **Kaplan–Meier gate.** If S(H) plateaus well above 0 there is a cure fraction and the two-stage design returns — decided by evidence, not by argument.
+
+## Deliberately deferred
+
+| Item | Why deferred | Revisit at |
+|---|---|---|
+| **Press-release vs filing timestamp gap.** For 2.02 the wire release precedes the 8-K, so `acceptanceDateTime` ≠ information time. Biases latency toward zero. Candidate fix: parse the timestamp in EX-99.1. | Architecture-neutral; needs real filings to size the problem. | Phase 1 |
+| News source integration | v0 must work on one clean source first | after v0 |
+| Intraday bars; Alpaca free tier is IEX-only (~2-3% of volume) | Unknown whether IEX coverage is adequate for mid-caps | v1 |
+| Fama-French 3/5-factor vs single-factor market model | Only matters if residuals show factor structure | Phase 2a |
+| Changepoint labels (PELT / BOCPD) | Third view; only if the primary label survives | Phase 2c |
+| Mixture-cure survival model | Conditional on the KM gate | Phase 4 |
+
+## Refusals (standing)
+
+No feature timestamped after `t0`. No random train/test split. No inferred or filled timestamps.
+No censored duration treated as observed. No fix layered on a fix — simplify instead.
+
+## Sources
+
+Bernard & Thomas (JAR 1989, JAE 1990) · [Hong, Lim & Stein 2000](https://onlinelibrary.wiley.com/doi/abs/10.1111/0022-1082.00206) ·
+[DellaVigna & Pollet 2009](https://onlinelibrary.wiley.com/doi/10.1111/j.1540-6261.2009.01447.x) ·
+[Hirshleifer, Lim & Teoh 2009](https://onlinelibrary.wiley.com/doi/abs/10.1111/j.1540-6261.2009.01501.x) ·
+[Cohen, Malloy & Nguyen 2020](https://onlinelibrary.wiley.com/doi/abs/10.1111/jofi.12885) ·
+[Loughran & McDonald 2011](https://onlinelibrary.wiley.com/doi/10.1111/j.1540-6261.2010.01625.x) ·
+[SEC EDGAR filing status](https://www.sec.gov/submit-filings/filer-support-resources/how-do-i-guides/determine-status-my-filing)
+
+Theory background in Hungarian: [ELMELET.md](ELMELET.md)
