@@ -1,6 +1,6 @@
 # SPEC — Event → Price-Impact Latency Model
 
-**Status:** Phase 0 locked, 2026-09-10. No code yet.
+**Status:** Phase 0 locked. Phase 1 in progress — EDGAR client, filing index, survivorship-free event enumeration. Running log in [NOTES.md](NOTES.md).
 
 **Problem.** For a US-listed stock, an information event arrives at `t0`. Predict the
 **latency**: how long after `t0` the abnormal price move materialises. Output is a
@@ -74,9 +74,9 @@ flowchart TB
 | 4 | **Latency** | First τ where `\|CAR(0,τ)\| ≥ k·σᵢ(τ)`, σᵢ from the pre-event bootstrap. **k calibrated by simulation** to a 5% false-exit rate over [0,H]. | Absolute band, not `p·\|CAR_H\|` — the relative version can never censor and injects a spurious mid-window signal. |
 | 5 | **Time unit** | **Elapsed trading hours.** Overnight/weekends do not count. v0 daily bars → durations in multiples of 6.5h. | Storing hours now means v1 intraday refines resolution with no schema change and no relabelling. |
 | 6 | **Horizon H** | **20 trading days (130 trading hours).** Sensitivity at {5, 20, 60}. | Noise grows σ√H while impact does not; 20d balances coverage against the noise floor and contamination risk. |
+| 7 | **No-impact class** | **Right-censored at H.** One survival model, not two stages. | "No impact" and "unresolved" are the same observation. Two-stage returns only if the KM gate fires. |
 | 8 | **Study period** | **2003-01-01 onwards.** | `acceptanceDateTime` is a midnight placeholder before then: 100% placeholder through 2001, 28% in 2002, 0% from 2003. |
 | 9 | **Event enumeration** | `full-index/{y}/QTR{q}/**master.idx**`, not `company_tickers.json`. | The ticker file is a snapshot of survivors; 85.9% of 2005 8-K filers are absent from it. |
-| 7 | **No-impact class** | **Right-censored at H.** One survival model, not two stages. | "No impact" and "unresolved" are the same observation. Two-stage returns only if the KM gate fires. |
 
 **Sensitivity axes** (Phase 2c): `k` (or target false-exit rate) × `H`. Not `p` — that constant no longer exists.
 
