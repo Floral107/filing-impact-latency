@@ -323,3 +323,67 @@ band is essential rather than a nicety. The estimation window also contains ~3
 prior earnings days whose large moves inflate `resid_sd`; a robust sd would remove
 them, though a back-of-envelope estimate puts the effect below 1% of the sd, so it
 is worth testing rather than assuming.
+
+### Step 2 — The noise band (a design I built, measured, and reversed)
+
+**What the data says about abnormal returns**, on 230 estimation windows across
+25 tickers:
+
+| property | measured | implication |
+|---|---|---|
+| lag-1 autocorrelation | -0.023 (below -0.05 in 40% of windows) | bid-ask bounce, Roll (1984) |
+| sd(CAR_20) / (sigma*sqrt(20)) | 0.879 (p10 0.67, p90 1.08) | CAR grows *slower* than sqrt(tau) |
+| q95(\|CAR_20\|) / (1.96*sigma*sqrt(20)) | 0.884 | after dividing out scaling: **1.006** |
+| robust sd (1.4826*MAD) / sd | 0.755 | daily AR is genuinely fat-tailed |
+
+Two of these overturn assumptions:
+
+**The SPEC's "empirical or bootstrapped, not an assumed normal" was half right,
+for the wrong reason.** The normal *shape* is fine — once the scaling is divided
+out the empirical 95th percentile is 1.006x the normal one, because a tau-day CAR
+is a sum of tau daily returns and the CLT pulls it back. It is the sqrt(tau)
+*scale* that breaks.
+
+**My "<1% of the sd" estimate for estimation-window contamination was wrong.**
+Robust sd is 24.5% below plain sd. But I was estimating the wrong thing: that
+figure is total fat-tailedness across many outlier days, not the ~3 prior earnings
+days I had in mind. It also turns out not to matter, because k is calibrated
+against the actual distribution, so any constant rescaling of the band is absorbed.
+
+**Then the reversal.** Since sqrt(tau) is wrong by ~12%, the obvious move is to
+measure sigma_i(tau) directly from overlapping windows, and I built exactly that.
+Testing its stability killed it:
+
+| | p10 | median | p90 |
+|---|---|---|---|
+| split-half ratio of sigma_i(20) | 0.530 | 0.966 | 1.751 |
+| 220d band / 720d band | 0.612 | 0.942 | 1.298 |
+
+The band moves ~35% between halves of the same estimation window, and only 48%
+of 220-day bands land within +-20% of the 720-day estimate. A band that unstable
+moves the label for every event near the threshold.
+
+**Decomposing it says which half is broken:**
+
+| | split-half log-corr | typical half-to-half move |
+|---|---|---|
+| sigma_i(1), daily sd | **0.790** | 24% |
+| rho_i = sd(CAR_20)/(sigma*sqrt(20)) | **0.089** | 29% |
+
+Daily sd is persistent and worth estimating per stock. The scaling ratio is
+noise: the per-stock spread of 0.55-1.10 is what you get estimating a parameter
+from ~11 independent 20-day windows, not real cross-sectional variation.
+
+**So the band simplifies rather than gets patched.** `sigma_i(tau) =
+sigma_i(1)*sqrt(tau)`, with rho folded into the calibrated k -- a pooled constant
+multiplying the whole band is precisely what k already is. This costs the
+per-stock scaling variation we just proved is noise, and buys a band resting on
+~220 independent observations instead of ~11.
+
+`car_sd` survives as the diagnostic that justified the decision, with a test
+pinning that it still detects the autocorrelation the band deliberately ignores.
+
+**Consequence for step 3.** k must be calibrated on *real* abnormal returns, not
+from normal theory: the ~12% scaling gap only shows up if the null simulation
+preserves the actual serial correlation. An IID resampling would silently
+reproduce sqrt(tau) and hand back a mis-calibrated k.
