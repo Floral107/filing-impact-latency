@@ -248,3 +248,78 @@ $300M–$5B band, but `yfinance.info["marketCap"]` is *current* market cap — u
 to filter a 2016 event is look-ahead bias, precisely the Phase 3 refusal. Point-in-time
 market cap needs shares outstanding from XBRL (`dei:EntityCommonStockSharesOutstanding`)
 multiplied by the price at t0. That belongs with the features, not here.
+
+---
+
+## Phase 2 — Label construction
+
+### Step 1 — Abnormal returns
+
+Market model fitted on `[-250, -30]` trading sessions, single-factor, OLS.
+The 30-session gap keeps any pre-announcement run-up out of the beta estimate;
+inside the fit, beta would absorb the very movement we are trying to measure.
+
+**Worked example — PENN, Item 2.02, t0 = 2025-05-08 07:01 EDT** (pre-market, so
+day 0 is the same session):
+
+| | vs SPY | vs VTI |
+|---|---|---|
+| alpha | +0.000019 (+0.5%/yr) | +0.000051 (+1.3%/yr) |
+| beta | 1.6098 | 1.6282 |
+| resid sd | 3.11%/day | 3.09%/day |
+| R^2 | 0.170 | 0.182 | 
+
+Day 0: raw return **-2.67%** while the market was **+0.70%** -> abnormal
+**-3.80%**. The raw number understates the bad news by more than a point,
+which is the entire argument for doing this at all.
+
+**Market proxy settled empirically.** VTI beats SPY by 0.012 of R^2 and 0.02 of
+beta. The difference does not matter; SPY stays the default and this is not
+worth revisiting.
+
+**The finding that matters.** PENN's CAR over 20 sessions is **-10.87%**, and its
+20-day noise floor is `3.11% * sqrt(20)` = **13.9%**. The event is *smaller than
+its own noise*. Measured across 887 events from 25 tickers, PENN is typical, not
+unusual:
+
+| | p10 | p25 | median | p75 | p90 |
+|---|---|---|---|---|---|
+| resid sd (daily) | 1.16% | 1.56% | **2.37%** | 3.64% | 5.92% |
+| \|CAR_H\| (H=20) | 1.16% | 3.34% | 7.99% | 15.76% | 27.08% |
+| \|CAR_H\| / noise floor | 0.12 | 0.36 | **0.75** | 1.38 | 2.15 |
+
+**The median Item 2.02 event produces a 20-day CAR smaller than one standard
+deviation of accumulated noise.** Fraction clearing the floor:
+
+| H | >=1 sd | >=2 sd | >=3 sd |
+|---|---|---|---|
+| 5 | 48.9% | **22.3%** | 9.5% |
+| 20 | 36.9% | **11.8%** | 2.8% |
+| 60 | 35.8% | 8.9% | 2.4% |
+
+Meanwhile the day-0 reaction is perfectly visible against a *daily* band: median
+\|AR_0\| = 3.34% = **1.35 daily sd**. The signal is there on day 0 and gets buried
+by accumulating noise, exactly as `sigma*sqrt(H)` predicts. H=60 is strictly worse
+than H=20; more window, no more signal.
+
+**The central tension, now quantified.** Short H detects far more events but
+leaves latency almost no room to vary (at H=5, daily resolution gives six possible
+values, and ~50% of events already resolve on day 0). Long H gives latency range
+but only ~12% of events have a detectable signal at all. **This is the tension
+intraday data exists to resolve** -- v1 is not a refinement, it is the fix for the
+core measurement problem.
+
+**Predictions recorded now, to be checked later.** At H=20 with k=2 we should
+expect roughly **88% censoring**. The design already treats that as information
+rather than loss -- censored events are the no-impact class -- but it means the
+Kaplan-Meier gate will almost certainly fire, the cure fraction is real, and most
+of the learnable signal will sit in the *detection* stage rather than the latency
+stage. If the null simulation in step 3 shows a false-exit rate near 12% at k=2,
+we are detecting at chance and the threshold has to move.
+
+**Left for step 2.** Median R^2 is 0.11 -- the market explains little of these
+stocks, so most of the "abnormal" return is idiosyncratic noise, and a *per-stock*
+band is essential rather than a nicety. The estimation window also contains ~3
+prior earnings days whose large moves inflate `resid_sd`; a robust sd would remove
+them, though a back-of-envelope estimate puts the effect below 1% of the sd, so it
+is worth testing rather than assuming.
