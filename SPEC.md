@@ -76,6 +76,8 @@ flowchart TB
 | 6 | **Horizon H** | **20 trading days (130 trading hours).** Sensitivity at {5, 20, 60}. | Noise grows σ√H while impact does not; 20d balances coverage against the noise floor and contamination risk. |
 | 7 | **No-impact class** | **Right-censored at H.** One survival model, not two stages. | "No impact" and "unresolved" are the same observation. Two-stage returns only if the KM gate fires. |
 | 8 | **Study period** | **2003-01-01 onwards.** | `acceptanceDateTime` is a midnight placeholder before then: 100% placeholder through 2001, 28% in 2002, 0% from 2003. |
+| 10 | **Price source** | **yfinance** daily, split- and dividend-adjusted, cached to Parquet. Alpaca reserved for v1 intraday. | Alpaca has no data before 2016 on *any* plan, and its free tier serves the `iex` feed (~2.5% of volume), so daily closes are not official closing-auction prices. |
+| 11 | **Ticker-reuse guard** | An event is usable only if its ticker has >=250 trading days of history *before* t0. | Delisted tickers get reassigned. "BBBY" today returns 38 bars from 2026 with no error; joining a 2019 event to it prices the wrong company. |
 | 9 | **Event enumeration** | `full-index/{y}/QTR{q}/**master.idx**`, not `company_tickers.json`. | The ticker file is a snapshot of survivors; 85.9% of 2005 8-K filers are absent from it. |
 
 **Sensitivity axes** (Phase 2c): `k` (or target false-exit rate) × `H`. Not `p` — that constant no longer exists.
@@ -93,12 +95,26 @@ flowchart TB
 | Item | Why deferred | Revisit at |
 |---|---|---|
 | **Press-release vs filing timestamp gap.** For 2.02 the wire release precedes the 8-K, so `acceptanceDateTime` ≠ information time. Biases latency toward zero. Candidate fix: parse the timestamp in EX-99.1. | Architecture-neutral; needs real filings to size the problem. | Phase 1 |
-| **Prices for delisted tickers.** EDGAR enumerates events survivorship-free, but `submissions.tickers` is current-only, so a dead company has no ticker to price. Check whether S&P Global's security master carries historical identifiers and delisted price history. | Blocks closing the survivorship gap, not the v0 pipeline | Phase 1 prices |
 | News source integration | v0 must work on one clean source first | after v0 |
 | Intraday bars; Alpaca free tier is IEX-only (~2-3% of volume) | Unknown whether IEX coverage is adequate for mid-caps | v1 |
 | Fama-French 3/5-factor vs single-factor market model | Only matters if residuals show factor structure | Phase 2a |
 | Changepoint labels (PELT / BOCPD) | Third view; only if the primary label survives | Phase 2c |
 | Mixture-cure survival model | Conditional on the KM gate | Phase 4 |
+
+## Known limitations we cannot fix
+
+**The universe is survivors-only.** Neither free source serves delisted price
+history: yfinance returns nothing for TWTR, SIVB or FRC. EDGAR enumerates events
+without survivorship bias, but we cannot price the companies that died, so the
+bias re-enters at the price join rather than the event join. Per Hong, Lim & Stein
+(2000) the lost firms are the slow-diffusing ones, so **latency is biased downward
+and its variance understated** — the direction that flatters the result. Closing
+this needs a paid security master (CRSP, or S&P Global if it carries delisted
+history). Until then it is reported, not fixed.
+
+Consequence for the study period: 2003 remains technically reachable, but the
+survivorship gap widens the further back we go (85.9% of 2005 8-K filers are gone
+vs 46.3% of 2020's). Early years are progressively less representative.
 
 ## Refusals (standing)
 

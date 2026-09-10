@@ -140,3 +140,46 @@ step, and recorded in SPEC.md as an open item rather than a solved one.
 entries across 8,013 distinct CIKs — ~2,400 CIKs carry more than one ticker (dual
 share classes). The mapping is one-to-many in both directions over time, so it can
 never be a dict lookup.
+
+### Step 4 — Prices
+
+**Alpaca dropped for v0.** Two documented facts, both checked against Alpaca's own
+docs rather than assumed: historical data starts in **2016 on every plan** ("Since
+2016" for Basic *and* Algo Trader Plus), and the free tier's historical bars come
+from the `iex` feed — the only one "usable without subscription" — covering ~2.5%
+of US volume. A daily close built from IEX trades is not the official
+closing-auction price, and the gap is worst in the mid-cap band we target.
+Switched to yfinance for v0 daily; Alpaca stays earmarked for v1 intraday.
+
+Note this is not a reversal of the Phase 0 rejection of Yahoo. That was about
+`.news` having no historical archive. Price history is a different product and
+goes back decades (AAPL: 11,527 bars from 1980).
+
+**A test of mine that did not test anything.** The first split check compared
+`auto_adjust=False` against `auto_adjust=True` and found no difference — which I
+briefly read as "adjustment works". It does not: yfinance splits-adjusts
+*always*, and `auto_adjust` toggles only the *dividend* adjustment, so there was
+no unadjusted control. Redone properly against known raw prices: AAPL closed ~$499
+on 2020-08-28 unadjusted; the series returns $124.81 alongside a `Stock Splits`
+value of 4.0 on 2020-08-31. Split adjustment confirmed.
+
+**Delisted coverage: the survivorship gap is NOT closable on free data.**
+
+| ticker | fate | result |
+|---|---|---|
+| TWTR | acquired Oct 2022 | no history returned |
+| SIVB | failed Mar 2023 | no history returned |
+| FRC | failed May 2023 | no history returned |
+| BBBY | bankrupt 2023 | **38 bars starting 2026-07-17, last close $3.82** |
+
+**BBBY is the dangerous one.** It did not fail — it returned data for a *different
+company* that now trades under the reassigned ticker. A 2019 Bed Bath & Beyond
+event joined to that series would be priced against a security with no relationship
+to it, and nothing would raise. Tickers are reused; a delisted ticker that errors is
+safe because we notice, while a reused one is silently wrong.
+
+**Guard added:** `has_estimation_window(bars, t0, min_trading_days=250)`. An event
+is usable only if its ticker has a full estimation window of history *before* t0.
+This was already required to fit the market model — making it an explicit check
+rather than an assumption means it doubles as the reuse guard, and BBBY fails it
+automatically. Simplification rather than a second mechanism.
