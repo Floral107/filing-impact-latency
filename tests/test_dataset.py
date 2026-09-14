@@ -12,7 +12,7 @@ def _hourly(n_sessions=200, seed=0, shock=None):
     rng = np.random.default_rng(seed)
     idx = []
     for d in pd.bdate_range("2023-01-02", periods=n_sessions):
-        idx += [d + pd.Timedelta(hours=9.5 + s) for s in range(7)]
+        idx += [d + pd.Timedelta(9.5 + s, "h") for s in range(7)]
     index = pd.DatetimeIndex(idx, tz=ET)
     close = 100.0 * np.cumprod(1 + rng.normal(0, 0.002, len(index)))
     if shock is not None:

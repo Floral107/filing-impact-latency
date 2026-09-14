@@ -67,7 +67,7 @@ def test_a_non_datetime_index_is_rejected():
 def test_an_explicit_known_after_overrides_the_default():
     """5-minute bars complete far sooner than the hourly default assumes."""
     got = before(_hourly(), pd.Timestamp("2024-03-06 11:15", tz=ET),
-                 known_after=pd.Timedelta(minutes=5))
+                 known_after=pd.Timedelta(5, "m"))
     assert got.index.max() == pd.Timestamp("2024-03-06 10:30", tz=ET)
 
 
@@ -86,8 +86,8 @@ def test_a_naive_source_timestamp_is_handled_not_crashed_on():
 def test_a_deliberate_leak_is_caught():
     t0 = pd.Timestamp("2024-03-06 11:15", tz=ET)
     leaky = {
-        "realised_vol": Feature(0.02, t0 - pd.Timedelta(days=1)),
-        "next_day_return": Feature(0.05, t0 + pd.Timedelta(hours=1)),
+        "realised_vol": Feature(0.02, t0 - pd.Timedelta(1, "D")),
+        "next_day_return": Feature(0.05, t0 + pd.Timedelta(1, "h")),
     }
     with pytest.raises(ValueError, match="next_day_return"):
         assert_point_in_time(leaky, t0)
@@ -96,9 +96,9 @@ def test_a_deliberate_leak_is_caught():
 def test_the_message_names_every_offender_not_just_the_first():
     t0 = pd.Timestamp("2024-03-06 11:15", tz=ET)
     leaky = {
-        "a": Feature(1.0, t0 + pd.Timedelta(hours=1)),
-        "b": Feature(1.0, t0 + pd.Timedelta(days=3)),
-        "clean": Feature(1.0, t0 - pd.Timedelta(days=1)),
+        "a": Feature(1.0, t0 + pd.Timedelta(1, "h")),
+        "b": Feature(1.0, t0 + pd.Timedelta(3, "D")),
+        "clean": Feature(1.0, t0 - pd.Timedelta(1, "D")),
     }
     with pytest.raises(ValueError) as exc:
         assert_point_in_time(leaky, t0)

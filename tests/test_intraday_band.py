@@ -12,7 +12,7 @@ def _hourly(n_sessions, sd_by_slot, seed=0):
     idx, vals = [], []
     for d in pd.bdate_range("2024-01-01", periods=n_sessions):
         for s in range(N_SLOTS):
-            idx.append(d + pd.Timedelta(hours=9.5 + s))
+            idx.append(d + pd.Timedelta(9.5 + s, "h"))
             vals.append(rng.normal(0, sd_by_slot[s]))
     index = pd.DatetimeIndex(idx, tz="America/New_York")
     ar = pd.Series(vals, index=index)

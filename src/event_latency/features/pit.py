@@ -32,8 +32,8 @@ from dataclasses import dataclass
 import pandas as pd
 
 ET = "America/New_York"
-DAILY_KNOWN_AFTER = pd.Timedelta(hours=16)    # session close, ET
-INTRADAY_KNOWN_AFTER = pd.Timedelta(hours=1)  # an hourly bar completes an hour on
+DAILY_KNOWN_AFTER = pd.Timedelta(16, "h")    # session close, ET
+INTRADAY_KNOWN_AFTER = pd.Timedelta(1, "h")  # an hourly bar completes an hour on
 
 
 @dataclass(frozen=True)

@@ -115,7 +115,7 @@ def test_build_assembles_both_groups_and_passes_the_guard():
 def test_build_rejects_a_leaked_feature_smuggled_in():
     """The assertion is what stands between a leak and a good-looking result."""
     f = build(T0, "2.02", _bars())
-    f["tomorrow_return"] = Feature(0.05, T0 + pd.Timedelta(days=1))
+    f["tomorrow_return"] = Feature(0.05, T0 + pd.Timedelta(1, "D"))
     with pytest.raises(ValueError, match="tomorrow_return"):
         assert_point_in_time(f, T0)
 
