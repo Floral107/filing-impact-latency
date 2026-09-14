@@ -6,3 +6,13 @@ edgar:
 
 intraday:
   cache_dir: data/raw/intraday
+
+label:
+  # Calibrated on placebo windows to a 5% false-exit rate at these exact
+  # horizon/estimation settings. Pinned, not recomputed per run: recalibrating
+  # would let the label drift between runs and make results incomparable.
+  k: 3.49
+  horizon_bars: 35          # 5 sessions of 7 hourly bars
+  est_sessions: 120
+  gap_sessions: 10
+  start: "2023-10-01"       # the hourly window

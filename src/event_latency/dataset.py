@@ -1,0 +1,205 @@
+"""Assemble the modelling dataset: (features, duration, observed) per event.
+
+The target population is **in-session events only**. For the ~92% of 8-K filings
+arriving outside trading hours, the opening auction is the first moment the market
+can react and it takes it -- 75.5% of detected impact lands in the first tradeable
+bar. Latency there is not zero, it is unobservable, and including those events
+would train a model on a target that does not exist. Phase 2 step 5 has the
+measurement.
+
+`k` is not recalibrated here. It comes from config, fixed at the value the
+deconvolution run measured for these exact H/EST/GAP settings. Recalibrating per
+run would let the label drift between runs and make results incomparable.
+"""
+
+from __future__ import annotations
+
+from datetime import time
+
+import pandas as pd
+
+from event_latency.edgar.events import events_for_cik, first_reactable_bar
+from event_latency.edgar.filings import item_codes
+from event_latency.features.build import build as build_features
+from event_latency.labels.abnormal import abnormal_returns, fit_market_model
+from event_latency.labels.latency import label_path, normalised_path
+from event_latency.labels.noise import cumulative_band, variance_profile
+from event_latency.prices.intraday import SESSION_BARS, slot_of_day
+
+# 9.01 is an attachment marker carried by nearly every other item; 5.07 is
+# shareholder-vote results, frequent but not price-moving.
+NON_EVENT_ITEMS = frozenset({"9.01", "5.07"})
+SESSION_OPEN, SESSION_CLOSE = time(9, 30), time(16, 0)
+
+
+def in_session(t0: pd.Timestamp) -> bool:
+    return SESSION_OPEN <= t0.time() < SESSION_CLOSE
+
+
+def event_path(
+    hourly: pd.DataFrame,
+    market_returns: pd.Series,
+    t0: pd.Timestamp,
+    horizon: int,
+    est_sessions: int,
+    gap_sessions: int,
+):
+    """The event's CAR path measured in band-widths, or None if unusable.
+
+    Returns `z`, where `z[n] = |CAR(0,n)| / sigma(n)` and sigma comes from the
+    per-slot variance profile rather than sigma*sqrt(n) -- hourly bars are not
+    exchangeable, since slot 0 carries the overnight gap.
+    """
+    anchor = first_reactable_bar(hourly.index, t0)
+    if anchor is None:
+        return None
+
+    bars = hourly.index
+    sessions = pd.DatetimeIndex(bars.normalize().unique())
+    i, s = bars.get_loc(anchor), sessions.get_loc(anchor.normalize())
+    if s < est_sessions or i + horizon >= len(bars):
+        return None
+
+    window = bars[bars.normalize().isin(sessions[s - est_sessions : s - gap_sessions])]
+    stock_returns = hourly.close.pct_change().dropna()
+    model = fit_market_model(stock_returns.reindex(window).dropna(), market_returns)
+
+    ar = abnormal_returns(stock_returns, market_returns, model)
+    slots = slot_of_day(bars)
+    profile = variance_profile(ar.reindex(window).dropna(), slots, SESSION_BARS)
+
+    segment = bars[i : i + horizon + 1]
+    band = cumulative_band(profile, slots.reindex(segment).to_numpy())
+    return normalised_path(ar.reindex(segment).fillna(0.0).to_numpy(), band)
+
+
+def rows_for_ticker(
+    client,
+    cik: int,
+    ticker: str,
+    hourly: pd.DataFrame,
+    daily: pd.DataFrame,
+    market_returns: pd.Series,
+    *,
+    k: float,
+    horizon: int,
+    est_sessions: int,
+    gap_sessions: int,
+    start: str,
+) -> tuple[list[dict], dict[str, int]]:
+    """Labelled, featurised rows for one ticker's in-session events."""
+    rows: list[dict] = []
+    rejected: dict[str, int] = {}
+
+    def reject(reason: str) -> None:
+        rejected[reason] = rejected.get(reason, 0) + 1
+
+    for t0, items in zip(*_events(client, cik, start)):
+        if not (set(item_codes(items)) - NON_EVENT_ITEMS):
+            reject("no material item")
+            continue
+        if not in_session(t0):
+            reject("outside session")
+            continue
+        try:
+            features = build_features(t0, items, daily)
+        except ValueError as exc:
+            reject("untradeable" if "not tradeable" in str(exc) else "short history")
+            continue
+        try:
+            z = event_path(hourly, market_returns, t0, horizon, est_sessions, gap_sessions)
+        except ValueError:
+            reject("no variance profile")
+            continue
+        if z is None:
+            reject("insufficient bars")
+            continue
+
+        duration, observed = label_path(z, k, horizon)
+        rows.append(
+            {"ticker": ticker, "t0": t0, "items": items,
+             "duration_bars": duration, "observed": observed,
+             **{name: f.value for name, f in features.items()}}
+        )
+    return rows, rejected
+
+
+def _events(client, cik: int, start: str):
+    ev = events_for_cik(client, cik, item=None, start=start)
+    return ev["t0"], ev["items"]
+
+
+def main() -> int:
+    """Build the in-session modelling dataset across every cached ticker.
+
+        uv run python -m event_latency.dataset
+    """
+    import sys
+    import time as _time
+    from pathlib import Path
+
+    import yaml
+
+    from event_latency.edgar.client import EdgarClient
+    from event_latency.edgar.events import listed_ciks
+    from event_latency.prices.bars import daily_bars
+    from event_latency.prices.intraday import hourly_bars
+
+    cfg = yaml.safe_load(Path("config/config.yaml").read_text())
+    lab, cache = cfg["label"], Path(cfg["intraday"]["cache_dir"])
+    client = EdgarClient(cfg["edgar"]["user_agent"], cfg["edgar"]["cache_dir"])
+
+    spy = hourly_bars("SPY", cache, refresh=False)
+    market_returns = spy.close.pct_change().dropna()
+
+    have = {p.stem for p in cache.glob("*.parquet")}
+    universe = listed_ciks(client).drop_duplicates("cik")
+    universe = universe[universe.ticker.str.upper().isin(have)]
+    limit = int(sys.argv[1]) if len(sys.argv) > 1 else None
+    universe = universe.head(limit) if limit else universe
+    print(f"building from {len(universe):,} cached tickers", flush=True)
+
+    rows, rejected, started = [], {}, _time.monotonic()
+    for n, r in enumerate(universe.itertuples(), 1):
+        try:
+            hourly = hourly_bars(r.ticker, cache, refresh=False)
+            daily = daily_bars(r.ticker, "data/raw/prices")
+        except Exception:
+            rejected["no prices"] = rejected.get("no prices", 0) + 1
+            continue
+        if len(hourly) < 3000:
+            rejected["thin hourly history"] = rejected.get("thin hourly history", 0) + 1
+            continue
+        try:
+            got, why = rows_for_ticker(
+                client, r.cik, r.ticker, hourly, daily, market_returns,
+                k=lab["k"], horizon=lab["horizon_bars"],
+                est_sessions=lab["est_sessions"], gap_sessions=lab["gap_sessions"],
+                start=lab["start"])
+        except Exception as exc:
+            rejected[f"ticker error: {type(exc).__name__}"] = (
+                rejected.get(f"ticker error: {type(exc).__name__}", 0) + 1)
+            continue
+        rows += got
+        for key, count in why.items():
+            rejected[key] = rejected.get(key, 0) + count
+        if n % 250 == 0:
+            rate = n / (_time.monotonic() - started)
+            print(f"  {n:>5}/{len(universe):,}  {len(rows):,} rows  "
+                  f"eta {(len(universe)-n)/rate/60:.0f}m", flush=True)
+
+    frame = pd.DataFrame(rows)
+    out = Path("data/processed"); out.mkdir(parents=True, exist_ok=True)
+    frame.to_parquet(out / "events_in_session.parquet")
+
+    print(f"\n{len(frame):,} in-session events from {frame.ticker.nunique():,} tickers")
+    print(f"observed {frame.observed.sum():,} ({frame.observed.mean():.1%}), "
+          f"censored {(~frame.observed).sum():,}")
+    print("rejections:")
+    for key, count in sorted(rejected.items(), key=lambda kv: -kv[1]):
+        print(f"  {count:>8,}  {key}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
