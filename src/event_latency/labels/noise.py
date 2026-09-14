@@ -32,6 +32,8 @@ independent observations instead of ~11.
 
 from __future__ import annotations
 
+import numpy as np
+
 import math
 from collections.abc import Iterable
 
@@ -67,3 +69,45 @@ def car_sd(ar: pd.Series, tau: int) -> float:
     if len(sums) < _MIN_WINDOWS:
         raise ValueError(f"only {len(sums)} windows of length {tau}; need >={_MIN_WINDOWS}")
     return float(sums.std(ddof=1))
+
+
+# --- intraday -------------------------------------------------------------
+#
+# Hourly bars are not exchangeable, so sigma*sqrt(n) does not apply. Slot 0
+# carries the overnight gap -- one bar of elapsed trading time holding ~17.5
+# hours of calendar risk -- the final slot spans 30 minutes, and intraday
+# volatility is U-shaped besides. The band must accumulate the variance of the
+# specific bars a path actually passes through.
+
+_MIN_PER_SLOT = 30
+
+
+def variance_profile(ar: pd.Series, slots: pd.Series, n_slots: int) -> np.ndarray:
+    """Variance of abnormal returns by slot-of-day.
+
+    Raises if any slot is thinly observed. A stock that does not trade in some
+    hour has no variance to estimate there, and it is exactly the population
+    where hourly labels are least trustworthy -- so this excludes rather than
+    silently imputes.
+    """
+    grouped = ar.groupby(slots.reindex(ar.index))
+    counts = grouped.count().reindex(range(n_slots), fill_value=0)
+    thin = counts[counts < _MIN_PER_SLOT]
+    if len(thin):
+        raise ValueError(
+            f"slots {list(thin.index)} have <{_MIN_PER_SLOT} observations "
+            f"(counts {list(thin)}); the stock does not trade every hour"
+        )
+    return grouped.var(ddof=1).reindex(range(n_slots)).to_numpy()
+
+
+def cumulative_band(profile: np.ndarray, slots) -> np.ndarray:
+    """sigma(1..n) for a path whose bars occupy `slots`, in order.
+
+    Slots come from the real bars rather than being assumed to advance
+    modularly, so a session missing a bar still gets the right band.
+    """
+    var = np.asarray(profile, dtype=float)[np.asarray(slots, dtype=int)]
+    if np.any(~np.isfinite(var)) or np.any(var <= 0):
+        raise ValueError("variance profile contains a non-positive or missing slot")
+    return np.sqrt(np.cumsum(var))

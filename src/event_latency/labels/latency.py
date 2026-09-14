@@ -30,13 +30,27 @@ import pandas as pd
 SESSION_HOURS = 6.5
 
 
-def normalised_path(ar: pd.Series | np.ndarray, sigma1: float) -> np.ndarray:
-    """|CAR| measured in band-widths: z_n = |CAR(0,n)| / (sigma1 * sqrt(n))."""
+def sqrt_band(sigma1: float, n: int) -> np.ndarray:
+    """The homoskedastic band sigma(1..n) = sigma1 * sqrt(n). Daily bars."""
     if sigma1 <= 0:
         raise ValueError(f"sigma1 must be positive, got {sigma1}")
+    return sigma1 * np.sqrt(np.arange(1, n + 1))
+
+
+def normalised_path(ar: pd.Series | np.ndarray, band: np.ndarray) -> np.ndarray:
+    """|CAR| measured in band-widths: z_n = |CAR(0,n)| / band[n].
+
+    `band` is sigma(1..n), one entry per session/bar. Daily bars use
+    `sqrt_band`; hourly bars use `noise.cumulative_band`, because slot 0 carries
+    the overnight gap and bars are not exchangeable.
+    """
     car = np.cumsum(np.asarray(ar, dtype=float))
-    n = np.arange(1, len(car) + 1)
-    return np.abs(car) / (sigma1 * np.sqrt(n))
+    band = np.asarray(band, dtype=float)
+    if len(band) != len(car):
+        raise ValueError(f"band has {len(band)} entries for {len(car)} returns")
+    if np.any(band <= 0):
+        raise ValueError("band must be strictly positive")
+    return np.abs(car) / band
 
 
 def first_crossing(z: np.ndarray, k: float) -> int | None:

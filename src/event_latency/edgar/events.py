@@ -49,7 +49,12 @@ def events_for_cik(
     df = df[df.form.eq("8-K") & ~df.accepted_is_placeholder]
     df = df[df.accepted >= pd.Timestamp(start, tz=df.accepted.dt.tz)]
     if item is not None:
-        df = df[df["items"].fillna("").apply(lambda s: item in item_codes(s))]
+        # .astype(bool) is load-bearing: `.apply` over an EMPTY Series returns
+        # object dtype, and pandas reads a non-bool Series in df[...] as column
+        # selection rather than a row mask -- silently returning a frame with no
+        # columns at all. 29% of filers have no 8-K in a given window.
+        keep = df["items"].fillna("").apply(lambda s: item in item_codes(s)).astype(bool)
+        df = df[keep]
     return df.rename(columns={"accepted": "t0"}).reset_index(drop=True)
 
 
@@ -65,3 +70,20 @@ def first_reactable_session(sessions: pd.DatetimeIndex, t0: pd.Timestamp):
     after = sessions > day if t0.time() >= _MARKET_CLOSE else sessions >= day
     candidates = sessions[after]
     return candidates[0] if len(candidates) else None
+
+
+def first_reactable_bar(bars: pd.DatetimeIndex, t0: pd.Timestamp):
+    """The first intraday bar that can carry a reaction to `t0`.
+
+    The bar whose *start* is at or after t0. A bar already underway when t0
+    landed contains pre-event prices, so using it would leak the counterfactual
+    into the label. For an in-session filing this discards up to one bar of
+    genuine reaction -- the conservative direction, since the alternative
+    manufactures apparent impact before the event.
+
+    Pre-market and after-close filings fall through to the next session's first
+    bar, which carries the overnight move. That is correct: it is the first
+    moment the market could trade on the news.
+    """
+    later = bars[bars >= t0]
+    return later[0] if len(later) else None
