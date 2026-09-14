@@ -61,7 +61,7 @@ def event_path(
         return None
 
     window = bars[bars.normalize().isin(sessions[s - est_sessions : s - gap_sessions])]
-    stock_returns = hourly.close.pct_change().dropna()
+    stock_returns = hourly.close.pct_change(fill_method=None).dropna()
     model = fit_market_model(stock_returns.reindex(window).dropna(), market_returns)
 
     ar = abnormal_returns(stock_returns, market_returns, model)
@@ -150,7 +150,7 @@ def main() -> int:
     client = EdgarClient(cfg["edgar"]["user_agent"], cfg["edgar"]["cache_dir"])
 
     spy = hourly_bars("SPY", cache, refresh=False)
-    market_returns = spy.close.pct_change().dropna()
+    market_returns = spy.close.pct_change(fill_method=None).dropna()
 
     have = {p.stem for p in cache.glob("*.parquet")}
     universe = listed_ciks(client).drop_duplicates("cik")

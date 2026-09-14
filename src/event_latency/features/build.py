@@ -74,7 +74,7 @@ def price_features(bars: pd.DataFrame, t0: pd.Timestamp) -> dict[str, Feature]:
 
     source = last_known(past)
     close, volume = past["close"], past["volume"]
-    returns = close.pct_change().dropna()
+    returns = close.pct_change(fill_method=None).dropna()
     dollar = (close * volume).tail(20)
 
     recent_vol = volume.tail(5).mean()

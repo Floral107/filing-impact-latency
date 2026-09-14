@@ -39,7 +39,7 @@ class MarketModel:
 
 def returns(bars: pd.DataFrame) -> pd.Series:
     """Simple daily returns from adjusted closes."""
-    return bars["close"].pct_change().dropna()
+    return bars["close"].pct_change(fill_method=None).dropna()
 
 
 def fit_market_model(stock: pd.Series, market: pd.Series) -> MarketModel:
