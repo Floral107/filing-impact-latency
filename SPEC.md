@@ -67,7 +67,7 @@ flowchart TB
 
 | # | Decision | Value | Rationale (one line) |
 |---|---|---|---|
-| 1 | **Event sources** | Two-source interface. v0 populates **EDGAR 8-K Item 2.02** only. | 2.02 has the largest \|CAR\| (best SNR) and is the exact event PEAD studies — gives a falsification test. |
+| 1 | **Event sources** | Two-source interface. v1 uses **all material 8-K items** — excluding 9.01 (an attachment marker, not an event) and 5.07 (shareholder votes, no price impact). | No item beats 2.02 for in-session impact (all 1.5–2.1x lift), so the union is the only way to reach a usable sample: ~1,130 observed latencies vs ~11,500 censored. |
 | 1b | **Second source** | **S&P Global news**, not Yahoo. Slot reserved, built after v0. | Yahoo/`yfinance` `.news` appears to return only recent articles with no historical archive — unusable for a backtest. *To verify in Phase 1.* |
 | 2 | **Universe** | **Config parameters**, not hardcoded: `min_market_cap`, `max_market_cap`, `min_dollar_volume`, `min_price`. Defaults **$300M–$5B, >$1M/day, >$5**. | Size is a first-class experimental axis (Hong–Lim–Stein); also a feature and an eval breakdown. |
 | 3 | **Impact** | Terminal `CAR_H`, **smoothed**: mean of `CAR(0,τ)` over the last 5 days of the window. | Peak \|CAR\| is upward-biased by construction. Smoothing cuts target sd ~√5 for free. |

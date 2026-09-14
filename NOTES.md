@@ -570,3 +570,77 @@ release ritual, which is deliberately scheduled outside trading hours. Items lik
 should be far more likely to land in-session. All 8-Ks outnumber 2.02 by 3.4x
 (10,564 vs 3,115 in the Phase 1 funnel), so widening the item filter is the
 cheapest route to a usable in-session sample.
+
+### Step 6 — Widening beyond Item 2.02 (hypothesis rejected)
+
+**Hypothesis.** Earnings releases are deliberately scheduled outside trading
+hours, so items without that convention (7.01 Reg FD, 5.02 officer departure,
+1.01 material agreement) should land in-session far more often and give a bigger
+observable sample. **Rejected on both counts.**
+
+**In-session share by item** (37,206 item-events, 575 tickers, since 2023-10):
+
+| item | description | events | in-session | share | scaled to 8,013 CIKs |
+|---|---|---|---|---|---|
+| 9.01 | Financial statements & exhibits | 13,087 | 980 | 7.5% | (not an event) |
+| 7.01 | Regulation FD disclosure | 4,233 | 345 | 8.2% | 3,456 |
+| 8.01 | Other events | 4,049 | 288 | 7.1% | 2,885 |
+| 2.02 | Results of operations | 4,974 | 282 | **5.7%** | 2,825 |
+| 5.02 | Director/officer departure | 2,947 | 231 | 7.8% | 2,314 |
+| 1.01 | Material definitive agreement | 2,577 | 187 | 7.3% | 1,873 |
+| 5.07 | Shareholder vote results | 1,379 | 186 | **13.5%** | 1,863 |
+
+2.02 is the lowest at 5.7%, so the scheduling effect is real -- but every other
+item sits at 7-8%, not the 20%+ the hypothesis needed. **9.01 is not an event at
+all**: it is the attachment marker that accompanies nearly every other item, and
+must be excluded from any item filter. 5.07 has the highest in-session share
+(shareholder meetings happen during the day) and almost certainly the least price
+impact.
+
+**Impact by item, in-session only** (101 cached tickers, k=3.53 calibrated):
+
+| item | n | exit rate | lift over null | bar 0 | bars 1-6 | median |
+|---|---|---|---|---|---|---|
+| 2.02 | 87 | 10.3% | 2.1x | 44.4% | 55.6% | 1 |
+| 7.01 | 82 | 9.8% | 2.0x | 50.0% | 50.0% | 0 |
+| 8.01 | 53 | 7.5% | 1.5x | 50.0% | 25.0% | 1 |
+| 5.02 | 37 | 8.1% | 1.6x | 33.3% | 66.7% | 2 |
+| **outside session** | 2,369 | 18.8% | 3.8x | 73.1% | 14.6% | 0 |
+
+No item beats 2.02. The in-session latency *shape* replicates across all of them
+(33-50% in bar 0, remainder spread later), which is reassuring -- it is not a 2.02
+artifact -- but none of them is a richer source.
+
+**Consequence: use the union, not a better item.** Since no item dominates, take
+all material items (excluding 9.01 as an attachment marker and 5.07 as
+non-price-moving) to maximise N. Rough scaling: ~12,600 in-session 8-Ks across the
+listed universe in the hourly window, ~9% exiting -> **~1,130 observed latencies
+against ~11,500 censored**. Thin for a feature-rich model, comparable to many
+published event studies.
+
+**The problem this exposes, and it is the central one.** Precision:
+
+| | exit rate | null | implied precision |
+|---|---|---|---|
+| in-session | ~9-10% | 5% | **~50%** |
+| outside session | 18.8% | 5% | ~73% |
+
+**About half of in-session "detections" are false positives.** And the false
+positives are not neutral: placebo exits follow the Brownian-bridge pattern, spread
+late across the window, so noise contamination **biases the measured latency
+distribution upward**. The observed in-session median of 1-2 bars is therefore an
+*over*-estimate of true latency.
+
+The trade-off is now fully quantified and it is the project in one table: outside
+the session, detection is clean (73% precision) but latency is unobservable (73% in
+bar 0). In-session, latency is observable but half the labels are noise.
+
+**Two routes out, both testable:**
+
+1. **Raise k.** Trades N for precision. Needs a sweep of precision vs surviving
+   sample size before committing.
+2. **Deconvolve.** The null exit-time distribution is *known* -- it is measured
+   directly from placebo windows. The observed distribution is
+   `p * signal + (1-p) * null` with `p` identified by the lift, so the signal
+   distribution can be recovered rather than merely contaminated. This is the more
+   honest route and it uses work already done.
