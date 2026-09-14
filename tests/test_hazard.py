@@ -3,6 +3,7 @@ import pandas as pd
 import pytest
 
 from event_latency.models.hazard import (
+    BUCKET_NAMES,
     bar_bucket, expected_duration, fit_discrete_hazard, risk_score,
     survival_curves, to_person_period,
 )
@@ -118,7 +119,7 @@ def _naive_and_clustered(frame):
     from event_latency.models.hazard import _design
 
     pp = to_person_period(frame, FEATURES)
-    X, y = _design(pp, FEATURES), pp["y"].to_numpy(dtype=float)
+    X, y = _design(pp, FEATURES, 35), pp["y"].to_numpy(dtype=float)
     return sm.Logit(y, X).fit(disp=False), fit_discrete_hazard(pp, FEATURES)
 
 
@@ -167,3 +168,20 @@ def test_risk_score_is_the_negated_expected_duration():
     result = fit_discrete_hazard(to_person_period(frame, FEATURES), FEATURES)
     curves = survival_curves(result, frame, FEATURES, horizon=35)
     assert np.allclose(risk_score(curves), -expected_duration(curves))
+
+
+def test_buckets_are_trimmed_to_those_the_horizon_can_reach():
+    """An unreachable bucket is an all-zero column: rank-deficient design, and
+    IRLS fails with a bare 'Singular matrix'. Every H below 14 broke on this."""
+    from event_latency.models.hazard import bucket_names
+
+    assert bucket_names(35) == list(BUCKET_NAMES)
+    assert "bars_14plus" not in bucket_names(12)
+    assert "bars_7_13" in bucket_names(12)
+    assert len(bucket_names(1)) >= 2
+
+
+def test_a_short_horizon_fits_without_a_singular_design():
+    frame = _synthetic(n=400, effect=0.5, horizon=8)
+    result = fit_discrete_hazard(to_person_period(frame, FEATURES), FEATURES, horizon=8)
+    assert np.isfinite(result.params).all()

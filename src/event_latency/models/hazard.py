@@ -51,6 +51,20 @@ BUCKET_EDGES = (0, 2, 6, 13)
 BUCKET_NAMES = ("bar_0", "bars_1_2", "bars_3_6", "bars_7_13", "bars_14plus")
 
 
+def bucket_names(horizon: int) -> list[str]:
+    """The bucket columns reachable within `horizon`.
+
+    Load-bearing. A bucket whose interval the horizon never reaches contributes
+    an all-zero column, which makes the design rank-deficient and IRLS fail with
+    a bare "Singular matrix". At H=12 `bars_14plus` can never be populated, so
+    every horizon below 14 broke until this trimmed it.
+    """
+    # Bucket k covers t from BUCKET_EDGES[k-1]+1 upward, so it is reachable
+    # only once the horizon gets there.
+    reachable = 1 + sum(1 for edge in BUCKET_EDGES if horizon >= edge + 1)
+    return list(BUCKET_NAMES[: max(2, min(reachable, len(BUCKET_NAMES)))])
+
+
 def bar_bucket(t: np.ndarray) -> np.ndarray:
     """Bucket index for each interval, matching the deconvolution bins."""
     t = np.asarray(t)
@@ -83,24 +97,48 @@ def to_person_period(frame: pd.DataFrame, features: list[str]) -> pd.DataFrame:
     return out
 
 
-def _design(pp: pd.DataFrame, features: list[str]) -> pd.DataFrame:
+def _design(pp: pd.DataFrame, features: list[str], horizon: int) -> pd.DataFrame:
+    names = bucket_names(horizon)
+    codes = np.minimum(bar_bucket(pp["t"].to_numpy()), len(names) - 1)
     buckets = pd.get_dummies(
-        pd.Categorical(bar_bucket(pp["t"].to_numpy()), categories=range(5)),
-        prefix="hz",
+        pd.Categorical(codes, categories=range(len(names))), prefix="hz"
     ).astype(float)
-    buckets.columns = list(BUCKET_NAMES)
+    buckets.columns = names
     buckets.index = pp.index
     # No intercept: the five bucket dummies span it, and keeping both would make
     # the design rank-deficient.
     return pd.concat([buckets, pp[features].astype(float)], axis=1)
 
 
-def fit_discrete_hazard(pp: pd.DataFrame, features: list[str]):
+def fit_discrete_hazard(pp: pd.DataFrame, features: list[str], horizon: int | None = None):
     """Logit of resolution-in-this-interval, with errors clustered by event."""
-    X = _design(pp, features)
+    horizon = int(pp["t"].max()) if horizon is None else horizon
+    X = _design(pp, features, horizon)
     return sm.Logit(pp["y"].to_numpy(dtype=float), X).fit(
         disp=False, cov_type="cluster", cov_kwds={"groups": pp["event_id"].to_numpy()}
     )
+
+
+def hazard_grid_design(frame: pd.DataFrame, features: list[str], horizon: int):
+    """The design matrix for predicting h(t|x) at every (event, interval).
+
+    Built separately from `hazard_grid` because it does not depend on the fitted
+    model: an iterative fitter can build it once instead of rebuilding an
+    identical DataFrame and dummy expansion on every pass.
+    """
+    grid = pd.DataFrame({
+        "event_id": np.repeat(np.arange(len(frame)), horizon + 1),
+        "t": np.tile(np.arange(horizon + 1), len(frame)),
+    })
+    for name in features:
+        grid[name] = frame[name].to_numpy()[grid["event_id"].to_numpy()]
+    return _design(grid, features, horizon)
+
+
+def hazard_grid(result, frame: pd.DataFrame, features: list[str], horizon: int):
+    """h(t | x) for every event at every interval, as (n_events, horizon+1)."""
+    design = hazard_grid_design(frame, features, horizon)
+    return np.asarray(result.predict(design)).reshape(len(frame), horizon + 1)
 
 
 def survival_curves(result, frame: pd.DataFrame, features: list[str], horizon: int):
@@ -109,16 +147,7 @@ def survival_curves(result, frame: pd.DataFrame, features: list[str], horizon: i
     S(t) = prod over s<=t of (1 - h_s), which is the censored likelihood term
     evaluated forward rather than fitted.
     """
-    grid = pd.DataFrame({
-        "event_id": np.repeat(np.arange(len(frame)), horizon + 1),
-        "t": np.tile(np.arange(horizon + 1), len(frame)),
-    })
-    for name in features:
-        grid[name] = frame[name].to_numpy()[grid["event_id"].to_numpy()]
-
-    hazard = result.predict(_design(grid, features)).to_numpy()
-    hazard = hazard.reshape(len(frame), horizon + 1)
-    return np.cumprod(1.0 - hazard, axis=1)
+    return np.cumprod(1.0 - hazard_grid(result, frame, features, horizon), axis=1)
 
 
 def expected_duration(curves: np.ndarray) -> np.ndarray:
