@@ -505,3 +505,68 @@ cumulative variance profile**:
 
 which reduces to sigma*sqrt(n) when slots are homoskedastic. `slot_of_day`
 exposes the position needed to estimate it.
+
+### Step 5 — The intraday band, and where the latency actually is
+
+**Band.** Hourly bars are not exchangeable, so `sigma*sqrt(n)` is replaced by a
+per-slot cumulative variance profile: `sigma(n) = sqrt(sum of var[slot] over the
+first n bars)`, using the *real* slot sequence of the path's bars rather than
+assuming they advance modularly. It reduces to `sigma*sqrt(n)` exactly when slots
+are homoskedastic. `normalised_path` now takes a band array, so daily
+(`sqrt_band`) and hourly (`cumulative_band`) share one labeller.
+
+The band works: the intraday null gives a 7.6x lift (37.9% real exit vs 5% null)
+against daily's 5x.
+
+**Event anchor.** `first_reactable_bar` takes the first bar whose *start* is at or
+after t0. A bar already underway when t0 landed holds pre-event prices, so using it
+would leak the counterfactual into the label. For in-session filings this discards
+up to one bar of real reaction -- the conservative direction.
+
+**A silent pandas bug, found and fixed.** `events_for_cik` returned a DataFrame
+with **zero columns** for any filer with no 8-K in the window. `.apply` over an
+empty Series yields *object* dtype, and pandas reads a non-bool Series in `df[...]`
+as column selection rather than a row mask. No exception, correct `len()`, lost
+schema. It hit **43 of 150 filers (29%)**. Earlier funnel counts are unaffected
+(they only tested `len()`), but any caller touching a column crashed. `.astype(bool)`
+on the mask, with a regression test.
+
+**First hourly null: hourly alone changes nothing.** 81.8% of real detections land
+in bar 0, against daily's 79.8%. Moving to hourly did not split the mass.
+
+**But the split by market state explains why.** Within the same 27 tickers, H=35
+bars (5 sessions), k=3.46 calibrated on placebo:
+
+| | n | exit rate | bar 0 | bars 1-6 | later | median |
+|---|---|---|---|---|---|---|
+| **t0 in-session** | 86 | 11.6% | **40.0%** | **60.0%** | 0.0% | **2 bars** |
+| t0 outside session | 179 | 27.4% | **75.5%** | 18.4% | 6.1% | 0 |
+| placebo | 618 | 5.0% | 22.6% | 45.2% | 32.3% | 5 |
+
+**The bar-0 concentration is an artifact of the market being closed.** When news
+arrives outside trading hours, the opening auction is the first chance to react and
+it takes it -- latency is not zero, it is *unobservable*, bounded below by market
+closure. When the market is open at t0, a real latency distribution appears: only
+40% resolve immediately, 60% resolve later in the same session, **median ~2 hours**.
+
+**So the research question is answerable, on the in-session subsample.** Caveats,
+stated plainly:
+
+* **Tiny sample.** 11.6% of 86 is ~10 exiting events. The 40/60 split rests on ten
+  observations and is very noisy.
+* **Selection.** In-session events exit at 11.6% vs 27.4% outside -- companies save
+  big news for outside hours, so in-session events are systematically smaller. The
+  latency measured on them may not generalise.
+* In-session events show **0% late exits** against placebo's 32.3%, which does
+  suggest the fast resolutions are signal rather than noise.
+
+**Scaling it.** In-session share is 4.9% of Item 2.02 events -- ~2,457 in the hourly
+window across all listed CIKs, giving ~285 observed latencies against ~2,170
+censored. Thin for a feature-rich model but a legitimate survival dataset.
+
+**The obvious lever: other 8-K item types.** Item 2.02 is tied to the earnings
+release ritual, which is deliberately scheduled outside trading hours. Items like
+5.02 (officer departure) and 1.01 (material agreement) have no such convention and
+should be far more likely to land in-session. All 8-Ks outnumber 2.02 by 3.4x
+(10,564 vs 3,115 in the Phase 1 funnel), so widening the item filter is the
+cheapest route to a usable in-session sample.

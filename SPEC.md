@@ -106,6 +106,15 @@ flowchart TB
 
 ## Known limitations we cannot fix
 
+**Latency is only observable when the market is open at `t0`.** Step 5, hourly
+bars: for filings arriving outside trading hours (85%+ of Item 2.02), 75.5% of
+detected impact lands in the first tradeable bar — the opening auction — because
+that is the first moment the market *can* react. Latency there is not zero, it is
+unobservable. For in-session filings, only 40% resolve immediately and 60% resolve
+later in the same session, median ~2 hours. **The measurable population is the
+in-session subsample**, ~4.9% of Item 2.02 events (~2,457 in the hourly window).
+Widening beyond Item 2.02 is the route to a usable sample size.
+
 **Daily resolution cannot answer the research question.** Measured against a
 placebo null (step 3): at the calibrated k, **79.8% of detected real events
 resolve on day 0**, and the late-resolving tail is mostly noise — real events
