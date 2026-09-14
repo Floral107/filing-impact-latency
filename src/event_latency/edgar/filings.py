@@ -52,9 +52,16 @@ def filing_index(client: EdgarClient, cik: int) -> pd.DataFrame:
 
     df = pd.concat(frames, ignore_index=True)
     df.insert(0, "cik", cik)
-    df["filing_date"] = pd.to_datetime(df["filing_date"])
-    df["report_date"] = pd.to_datetime(df["report_date"], errors="coerce")
-    df["accepted"] = pd.to_datetime(df["accepted"], utc=True).dt.tz_convert(ET)
+    # format="ISO8601" throughout: without it pandas cannot infer a single format
+    # across filers (some carry empty report dates) and silently falls back to
+    # per-element dateutil parsing -- same answer, twice the time, and a warning.
+    df["filing_date"] = pd.to_datetime(df["filing_date"], format="ISO8601")
+    df["report_date"] = pd.to_datetime(
+        df["report_date"], format="ISO8601", errors="coerce"
+    )
+    df["accepted"] = pd.to_datetime(
+        df["accepted"], utc=True, format="ISO8601"
+    ).dt.tz_convert(ET)
     df["accepted_is_placeholder"] = (
         df["accepted"].dt.hour.eq(0) & df["accepted"].dt.minute.eq(0)
     )
