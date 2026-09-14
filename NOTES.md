@@ -644,3 +644,59 @@ bar 0). In-session, latency is observable but half the labels are noise.
    `p * signal + (1-p) * null` with `p` identified by the lift, so the signal
    distribution can be recovered rather than merely contaminated. This is the more
    honest route and it uses work already done.
+
+### Step 7 — Deconvolution: latency is real, and the slow tail was all noise
+
+921 tickers, all material 8-K items, since 2023-10. **1,362 in-session events**,
+22,701 outside-session, 13,452 placebo windows. k=3.49 calibrated to a 5% null.
+
+In-session exit rate R=11.3% against null F=5.0%, so **p = 55.8%** of observed
+in-session exits are attributable to real impact.
+
+**The mixture fits.** Clipped negative mass **0.001** -- essentially zero. The
+observed exit-time distribution really is `p*signal + (1-p)*null`; that is a
+measured fact here, not an assumption imposed on the data.
+
+| bin | observed | null | **SIGNAL** | 90% CI |
+|---|---|---|---|---|
+| bar 0 | 40.3% | 19.0% | **57.0%** | [44.7%, 67.4%] |
+| bars 1-2 | 20.1% | 18.4% | **21.5%** | [11.8%, 30.4%] |
+| bars 3-6 | 14.9% | 16.9% | **13.3%** | [5.0%, 21.6%] |
+| bars 7-13 | 13.0% | 19.0% | **8.2%** | [0.0%, 15.5%] |
+| bars 14+ | 11.7% | 26.6% | **0.0%** | [0.0%, 8.2%] |
+
+**Three findings.**
+
+1. **The correction moved mass earlier, as predicted.** Bar 0 goes from 40.3%
+   observed to 57.0% signal. Contamination *was* biasing measured latency upward,
+   in the direction the Brownian-bridge argument said it would.
+
+2. **The slow tail is entirely noise.** Bars 14+: observed 11.7%, null 26.6%,
+   signal **0.0%** with CI [0%, 8.2%]. Essentially no genuinely-impacted in-session
+   event takes more than ~13 bars (two sessions) to resolve. Every apparently-slow
+   event was a placebo-like path.
+
+3. **But latency is real.** 43% of signal mass sits *after* the first bar --
+   21.5% in bars 1-2, 13.3% in bars 3-6, 8.2% in bars 7-13. The 90% CI on bar 0
+   is [44.7%, 67.4%], which firmly excludes the instantaneous-absorption null of
+   100%. **Roughly 57% of in-session impact lands within the first hour and 43%
+   arrives later, essentially all of it inside two sessions.**
+
+**This is the project's answer.** Latency exists, is measurable, and lives on a
+scale of hours -- but only for the ~5% of 8-K events that arrive while the market
+is open. For the other 95% the opening auction absorbs the news and latency is
+unobservable rather than zero.
+
+**The limitation that shapes Phase 4.** Deconvolution corrects the *aggregate*
+distribution; it cannot say which individual events are signal and which are noise.
+A survival model fitted to the raw labels would still learn a contaminated target.
+The right tool is a **mixture-cure survival model** -- each event carries
+probability p of being a genuine impact -- which is exactly what SPEC decision 7
+deferred behind the Kaplan-Meier gate. The gate can now be considered fired: with
+p=55.8%, the cure fraction is real and large.
+
+**Sample size going in.** 154 in-session exits from 921 tickers, ~56% of them
+signal. Scaling to the full listed universe gives roughly 400-600 observed
+in-session latencies against ~10,000 censored. Thin, and the 90% CIs above show
+what that buys: enough to establish that latency exists and roughly where its mass
+sits, not enough for a feature-rich model of it.
