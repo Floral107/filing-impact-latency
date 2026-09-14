@@ -24,7 +24,7 @@ from event_latency.edgar.client import EdgarClient
 from event_latency.edgar.events import listed_ciks
 from event_latency.prices.intraday import hourly_bars
 
-_MAX_CONSECUTIVE_FAILURES = 20   # ponytail: a run of these means we are blocked, not unlucky
+_MAX_CONSECUTIVE_FAILURES = 20   # ponytail: a run of UNEXPECTED errors means blocked
 
 
 def _fresh_today(path: Path) -> bool:
@@ -53,7 +53,14 @@ def main(limit: int | None = None) -> int:
             streak = 0
         except Exception as exc:
             failed += 1
-            streak += 1
+            # "no hourly history" is a NORMAL outcome -- preferred shares,
+            # warrants and units have none, and they cluster alphabetically, so
+            # counting them toward the abort streak stops the run on a routine
+            # block of BFS-PD-style tickers. Only unexpected errors mean blocked.
+            if isinstance(exc, ValueError) and "no hourly history" in str(exc):
+                streak = 0
+            else:
+                streak += 1
             if streak >= _MAX_CONSECUTIVE_FAILURES:
                 print(f"ABORT after {streak} consecutive failures; last: "
                       f"{ticker} {type(exc).__name__}: {exc}", flush=True)
