@@ -994,3 +994,44 @@ N times", so errors are computed as if there were ~150,000 independent
 observations rather than 434 resolutions. The point estimates are the correct
 weighted M-step; the inference is not. Proper errors need Louis' method or a
 bootstrap.
+
+### Step 5 - Bootstrapping the timing correlation: no signal, and how much data would settle it
+
+The mixture-cure's timing correlation of +0.0989 was twenty times the plain
+hazard's +0.005, which looked like the component separation had recovered
+something. Bootstrapped over the 161 resolved test events, 4,000 resamples, plus
+a permutation null:
+
+| model | rho | 95% bootstrap CI | permutation p |
+|---|---|---|---|
+| mixture-cure (timing part) | +0.0989 | **[-0.0553, +0.2552]** | 0.200 |
+| plain hazard | -0.0052 | [-0.1617, +0.1565] | 0.940 |
+
+**Both CIs straddle zero, and they overlap almost entirely.** The apparent 20x
+improvement is noise. Neither model predicts *when* an event resolves, given that
+it resolves.
+
+A methodological worry that turned out not to matter: duration takes 36 discrete
+values with ~36% of its mass at bar 0, so the asymptotic Spearman p-value's tie
+handling is suspect. The permutation p (0.200) lands within 0.012 of the
+asymptotic one (0.212), so the concern was real but the answer is unchanged --
+worth checking rather than assuming either way.
+
+**How much data would settle it.** Spearman's SE is about 1/sqrt(n-1), so at
+n=161 it is 0.079 and the observed rho of 0.099 sits at z=1.25. Reaching z=1.96
+at the same effect size needs SE=0.051, i.e. **~400 resolved events in the test
+set** against the 161 we have.
+
+That is reachable without new data. We hold **595 observed events** in total
+(434 train, 161 test) and are spending three-quarters of them on training a
+14-parameter model. **Walk-forward cross-validation would put every one of the
+595 into a test fold at some point**, roughly tripling the effective evaluation
+sample. If the true correlation really is ~0.1, that is the difference between
+detecting it and not. This is the Phase 5 split the brief calls for anyway, so
+it costs nothing extra.
+
+**Caveat on what was bootstrapped.** The model is fitted once on the training set
+and held fixed; only the evaluation is resampled. A full bootstrap would refit on
+resampled training data too, at ~9 minutes per EM fit, which is hundreds of
+core-hours. So these intervals *understate* total uncertainty, and the conclusion
+-- no detectable timing signal -- is if anything strengthened by that.
