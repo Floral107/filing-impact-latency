@@ -3,3 +3,6 @@ edgar:
   # served an "Undeclared Automated Tool" error page instead of data.
   user_agent: "CHANGE_ME your.email@example.com"
   cache_dir: data/raw/edgar
+
+intraday:
+  cache_dir: data/raw/intraday
