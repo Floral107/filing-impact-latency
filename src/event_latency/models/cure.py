@@ -104,26 +104,35 @@ def fit_mixture_cure(
     frame: pd.DataFrame,
     features: list[str],
     horizon: int,
-    max_iter: int = 300,
+    max_iter: int = 1000,
     tol: float = 1e-7,
-    inits: tuple[float, ...] = (0.01, 0.05),
+    inits: tuple[float, ...] = (0.01, 0.1, 0.5),
 ) -> MixtureCure:
     """EM from several starts, keeping the best observed-data log-likelihood.
 
-    Starts are all low, deliberately. The bad basin is always the high one, and
-    comparing final likelihoods across runs that have *not* converged is
-    meaningless -- it once handed the prize to init=0.5 on real data purely
-    because that run was further along its own climb. Measured on a 1,200-event
-    subsample, 60 iterations each:
+    **Comparing starts is only valid once they have converged**, and on this data
+    that takes hundreds of iterations. Two measurements that disagree, which is
+    why `converged` must be checked before any fit is believed:
 
-        init   loglik      pi   S_u(H)
-        0.02   -673.7   0.117    0.070      <- coherent, and best
-        0.10   -676.5   0.144    0.216
-        0.30   -680.4   0.324    0.564
-        0.50   -682.6   0.516    0.731      <- degenerate
+        1,200-event subsample, 60 iterations each -- low start wins by 9 units
+            init 0.02  loglik -673.7  pi 0.117  S_u(H) 0.070
+            init 0.50  loglik -682.6  pi 0.516  S_u(H) 0.731
 
-    A 9-unit spread, monotone in the start. The mixture is identified; it is EM
-    that is slow, so `converged` must be checked before a fit is believed.
+        full 4,293-event training set
+            init 0.01  loglik -2409.1  pi 0.113  CONVERGED at 241 iterations
+            init 0.50  loglik -2406.0  pi 0.478  NOT converged at 300, still climbing
+
+    The subsample prefers the low-pi solution; the full data prefers the high-pi
+    one. Both cannot be right about the MLE, and the second comparison is not
+    even valid because one run had not converged.
+
+    What *is* stable across every fit is the marginal survival curve: implied
+    S(H) lands at 0.86-0.90 against a KM value of 0.899 regardless of where pi
+    lands between 0.11 and 0.52. **The data pins S(t) tightly and its
+    decomposition loosely.** That is weak identification of the components -- not
+    the flat-likelihood kind, but small likelihood differences against wild
+    parameter swings. Treat a single fitted `pi` as one point in a poorly
+    determined range.
     """
     best: MixtureCure | None = None
     for init in inits:
