@@ -106,9 +106,25 @@ def fit_mixture_cure(
     horizon: int,
     max_iter: int = 300,
     tol: float = 1e-7,
-    inits: tuple[float, ...] = (0.01, 0.1, 0.5),
+    inits: tuple[float, ...] = (0.01, 0.05),
 ) -> MixtureCure:
-    """EM from several starts, keeping the best observed-data log-likelihood."""
+    """EM from several starts, keeping the best observed-data log-likelihood.
+
+    Starts are all low, deliberately. The bad basin is always the high one, and
+    comparing final likelihoods across runs that have *not* converged is
+    meaningless -- it once handed the prize to init=0.5 on real data purely
+    because that run was further along its own climb. Measured on a 1,200-event
+    subsample, 60 iterations each:
+
+        init   loglik      pi   S_u(H)
+        0.02   -673.7   0.117    0.070      <- coherent, and best
+        0.10   -676.5   0.144    0.216
+        0.30   -680.4   0.324    0.564
+        0.50   -682.6   0.516    0.731      <- degenerate
+
+    A 9-unit spread, monotone in the start. The mixture is identified; it is EM
+    that is slow, so `converged` must be checked before a fit is believed.
+    """
     best: MixtureCure | None = None
     for init in inits:
         fit = _em(frame, features, horizon, init, max_iter, tol)

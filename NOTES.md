@@ -942,3 +942,55 @@ not predictable from these features. That is a legitimate finding, and it is
 different from "the pipeline is broken": the same pipeline recovers detection
 signal at 0.64-0.66 out of sample and reproduces the deconvolution's bucket shares
 from an independent fit.
+
+### Step 4 - Mixture cure: a hypothesis of mine, tested and rejected
+
+Built to separate "will impact ever arrive" from "when, given it does", because
+the plain hazard model's single C-index hid an empty timing half.
+
+**Three bugs the model exposed, two of which would have shipped silently.**
+
+1. *EM lands in the wrong basin from a neutral start.* On synthetic data with
+   pi=0.25, starting censored events at w=0.5 gave pi=0.48, S_u(H)=0.42, loglik
+   -1514.0; a low start gave pi=0.27, S_u(H)=0.03, loglik **-1508.8**. The
+   likelihood itself says the second is better. The failure self-reinforces:
+   half-weighted zeros drag the hazard down, a low hazard keeps S_u(H) high,
+   which keeps the weights high.
+2. *Every horizon below 14 was broken.* `_design` always emitted five bucket
+   dummies, but a bucket the horizon cannot reach is an all-zero column ->
+   rank-deficient design, IRLS dying with a bare "Singular matrix". Invisible at
+   H=35; only surfaced when the test horizon was shrunk for speed.
+3. *The no-cure-fraction case crashed instead of degrading.* With everyone
+   susceptible the cure logit separates perfectly.
+
+Also: `hazard_grid` rebuilt an identical design matrix on every EM iteration.
+Hoisting it took the cure test file from **2,600s to 107s**.
+
+**I hypothesised the mixture was not identified on this data. It is.** The first
+real-data fit looked degenerate -- pi=0.478 with S_u(H)=0.693, meaning
+"susceptibles" mostly did not resolve either, and the winning start was the known-
+bad w=0.5. The identification test (1,200-event subsample, 60 iterations per start):
+
+| init | loglik | pi | S_u(H) | implied S(H) |
+|---|---|---|---|---|
+| **0.02** | **-673.7** | **0.117** | **0.070** | 0.891 |
+| 0.10 | -676.5 | 0.144 | 0.216 | 0.887 |
+| 0.30 | -680.4 | 0.324 | 0.564 | 0.859 |
+| 0.50 | -682.6 | 0.516 | 0.731 | 0.861 |
+
+A 9-unit likelihood spread, monotone in the start, and the best solution is
+coherent: ~12% susceptible, susceptibles genuinely resolving, implied S(H)=0.891
+against KM's 0.896. **Not flat, therefore identified.**
+
+The real fault was mine: multi-start picked its winner by comparing final
+log-likelihoods across runs that had all hit the iteration cap without
+converging. That comparison is meaningless, and on the full data it handed the
+prize to the degenerate basin. Defaults are now low starts only, and `converged`
+must be checked before a fit is believed.
+
+**Standard errors from the EM fit are invalid** and are not reported. Fractional
+weights are passed to statsmodels as `freq_weights`, which means "this row occurs
+N times", so errors are computed as if there were ~150,000 independent
+observations rather than 434 resolutions. The point estimates are the correct
+weighted M-step; the inference is not. Proper errors need Louis' method or a
+bootstrap.
