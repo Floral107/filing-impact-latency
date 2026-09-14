@@ -748,3 +748,52 @@ difference, which is right: at 16:18 the session is complete and legitimately kn
 tz-aware ET. Stripping the tz shifts by 4-5 hours and by a *different* amount in
 summer and winter -- the Phase 1 step 2 error in a new place. Naive stamps are read
 as ET; a naive t0 against an aware index is refused rather than guessed.
+
+### Step 2 — The feature set
+
+Scoped to the sample Phase 2 produced (~400-600 observed in-session latencies),
+not the ~160,000 events Phase 1 counted. 15 features: 10 from the event, 5 from
+prices.
+
+| group | features | hypothesis |
+|---|---|---|
+| event | item dummies (2.02, 7.01, 8.01, 5.02, 1.01), n_items | latency plausibly differs sharply by announcement type |
+| clock | hour_of_day, in_session, day_of_week, is_friday | DellaVigna-Pollet: Friday gives 15% weaker immediate, 70% stronger delayed response |
+| pre-event | runup_5d, runup_20d, abnormal_volume | anticipation -- if the market already knew, less remains to arrive after t0 |
+| firm | realised_vol_20d, log_dollar_volume | a noisier stock needs a bigger move to clear its band; Hong-Lim-Stein say thin names diffuse slower |
+
+Event and clock features are leak-free by construction: they come from the filing
+and its timestamp, known exactly at t0. Everything touching prices goes through
+`before` and reports `last_known` as its source.
+
+**Deliberately not built, and why.** Lazy Prices textual novelty and
+Loughran-McDonald dictionary counts both need filing documents fetched and parsed
+-- substantial work, and with ~500 observed events text features would near-
+certainly overfit. Point-in-time market cap needs shares outstanding from XBRL and
+is largely collinear with dollar volume at this sample size.
+
+**The test that matters.** An in-session t0 must not see its own session's bar.
+The test spikes the close on t0's own date by 5x and asserts `runup_5d` does not
+move; the mirror test uses an after-close t0 and asserts it *does*, because at
+16:22 the session is complete and that information is legitimately available.
+
+**Fixed during verification: silent NaN.** The first version returned
+`float("nan")` when baseline volume was zero, producing 239 non-finite values
+across 5,153 real events (194 log_dollar_volume, 45 abnormal_volume). A name with
+no traded volume has no latency to measure, and a NaN would have been imputed or
+dropped somewhere downstream without ever being counted. Now it raises and is
+counted as a rejection.
+
+**On 300 CIKs, all material items, since 2023-10:**
+
+| | count |
+|---|---|
+| events with full features | 4,959 |
+| ...in-session | 377 |
+| rejected: untradeable | 194 |
+| rejected: short history | 82 |
+| non-finite values | **0** |
+| leak-assertion failures | **0** |
+
+Scaling to the listed universe: ~10,000 in-session events with full features,
+~1,100 of them expected to produce an observed latency at the calibrated k.

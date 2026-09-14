@@ -76,6 +76,20 @@ def before(obj: pd.Series | pd.DataFrame, t0, known_after: pd.Timedelta | None =
     return obj[known_at < _as_et(cut)]
 
 
+def last_known(obj: pd.Series | pd.DataFrame, known_after: pd.Timedelta | None = None):
+    """When the most recent row in `obj` became known.
+
+    The source timestamp a feature built from `obj` should report. Shares
+    `before`'s defaults so the two cannot drift apart.
+    """
+    if obj.empty:
+        raise ValueError("cannot take the source timestamp of an empty slice")
+    index = obj.index
+    if known_after is None:
+        known_after = INTRADAY_KNOWN_AFTER if index.tz is not None else DAILY_KNOWN_AFTER
+    return _as_et(index.max() + known_after)
+
+
 def assert_point_in_time(features: Mapping[str, Feature], t0) -> None:
     """Raise if any feature was built from data later than `t0`.
 
