@@ -869,3 +869,76 @@ score built from group exit rates ranks mostly *whether* impact is detected, not
 *when*. The 0.6385 is real signal but largely detection signal. Separating the two
 is exactly what the mixture-cure model is for, and until it is fitted these
 baselines should be read as detection baselines.
+
+### Step 3 - Discrete-time hazard: detection is learnable, timing is not
+
+Rebuilt against the full 9,415-ticker archive: **5,725 in-session events from
+1,508 tickers, 595 observed (10.4%)** -- 69% more observed events than the
+5,205-ticker build. Temporal split, train 2024-04..2026-01 (4,293 events, 434
+observed), test 2026-01..2026-09 (1,432 events, 161 observed). Person-period
+expansion gives 141,580 rows from 434 resolutions.
+
+**Fitted baseline hazard**, and it reproduces the deconvolution independently:
+
+| bucket | per-interval hazard | implied share of resolutions | observed |
+|---|---|---|---|
+| bar 0 | 0.0344 | 36% | 35.7% |
+| bars 1-2 | 0.0090 | 19% | 21.3% |
+| bars 3-6 | 0.0043 | 18% | 17.6% |
+| bars 7-13 | 0.0018 | 13% | 13.5% |
+| bars 14+ | 0.0006 | 14% | 11.9% |
+
+**Covariates** (clustered by event), significant at p<0.05:
+
+| feature | coef | z | reading |
+|---|---|---|---|
+| abnormal_volume | +0.254 | 7.19 | elevated pre-event volume -> faster |
+| item_2_02 | +0.256 | 4.27 | earnings resolve faster than other items |
+| hour_of_day | -0.187 | -3.70 | later filings resolve slower |
+
+**Out-of-sample C-index:** constant 0.5000, item baseline 0.6351, hazard model
+**0.6602**.
+
+**But the gain is not real.** Bootstrapping the difference on the test set:
+
+| | |
+|---|---|
+| point estimate | +0.0251 |
+| 95% bootstrap CI | **[-0.0118, +0.0637]** |
+| P(gain > 0) | 91.9% |
+
+The hazard model does **not** reliably beat a five-way lookup on 8-K item type.
+
+**And the diagnostic that matters more.** Among the 161 test events that actually
+resolved, the rank correlation between predicted risk and observed duration is
+**+0.005** for the hazard model and -0.053 for the item baseline. Both are
+indistinguishable from zero.
+
+**So the entire C-index of 0.66 is detection signal, not timing signal.** The
+features predict *whether* an event's impact ever clears the band; they predict
+*when* it does, conditional on it happening, not at all. This is exactly the
+failure mode flagged before fitting, now measured rather than anticipated.
+
+Power: with 161 observed events a rank correlation above ~0.16 would have been
+detectable. We see 0.005. Small timing effects are not excluded, moderate ones are.
+
+**Two hypotheses I wrote down have the wrong sign**, both marginal (p~0.07):
+
+* `realised_vol_20d` +0.078. I predicted negative -- a noisier stock needs a
+  bigger move to clear its own band, so it should look slower. The band is
+  per-stock normalised, so that channel should already be neutralised; a positive
+  sign may mean volatility proxies event magnitude instead.
+* `runup_5d` -0.073. I predicted positive via anticipation (the market already
+  knew, so less remains to arrive). Negative instead, which is what Hong-Stein
+  gradual diffusion would predict: a run-up is drift already in progress, and such
+  events keep diffusing slowly.
+
+`is_friday` is -0.054, p=0.45 -- the DellaVigna-Pollet direction but nowhere near
+significance. With 595 observed events there is no power for it.
+
+**What this means for the project.** Latency exists -- the deconvolution put 43%
+of signal mass after bar 0 with a CI excluding instantaneous absorption. But it is
+not predictable from these features. That is a legitimate finding, and it is
+different from "the pipeline is broken": the same pipeline recovers detection
+signal at 0.64-0.66 out of sample and reproduces the deconvolution's bucket shares
+from an independent fit.
