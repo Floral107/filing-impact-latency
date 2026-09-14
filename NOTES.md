@@ -700,3 +700,51 @@ signal. Scaling to the full listed universe gives roughly 400-600 observed
 in-session latencies against ~10,000 censored. Thin, and the 90% CIs above show
 what that buys: enough to establish that latency exists and roughly where its mass
 sits, not enough for a feature-rich model of it.
+
+---
+
+## Phase 3 — Features
+
+### Step 1 — The point-in-time guard
+
+Built before any feature, because a leak does not fail loudly: it shows up as
+suspiciously good performance.
+
+**The insight that shaped it: a timestamp is not when the data became known.**
+A daily bar stamped 2024-03-06 covers that whole session and is complete only at
+the 16:00 close. An hourly bar stamped 10:30 runs to 11:30. Comparing the raw
+stamp against t0 therefore admits the very bar holding the reaction. `before`
+takes a `known_after` offset -- session close for a naive daily index, one hour
+for an aware intraday one -- and compares *completion* against t0. The 30-minute
+final bar is treated as a full hour, excluding it slightly early; conservative is
+the right direction for leakage.
+
+Two cutoffs, deliberately different:
+
+* `before(...)` is strict (`known_at < t0`) -- market data at or after t0 is future.
+* `assert_point_in_time(...)` allows `source_ts <= t0` -- the event's own
+  attributes (timestamp, form, item codes, filing text) are known exactly at t0.
+
+**Two bugs in my own first version, both leaks, both found by writing the tests:**
+
+1. `before` compared raw stamps, so the bar containing t0 was readable.
+2. `assert_point_in_time` ordered its two `if` clauses so `.tz_convert` ran
+   *before* the guard checking for a timezone -- it crashed on any naive source
+   timestamp instead of handling it.
+
+**The guard bites on real data**, PENN:
+
+| t0 bucket | naive slice | guarded | |
+|---|---|---|---|
+| pre-market 2023-11-02 07:00 | 0.0458 | **0.0330** | naive reaches into 2023-11-02 |
+| after-close 2024-03-21 16:18 | 0.0273 | 0.0273 | correctly identical |
+
+Realised volatility **inflated 39%** on the pre-market event by a naive slice that
+pulls in the event day's own bar. Realised vol correlates with impact magnitude, so
+that leak would have made the model look predictive. The after-close case shows no
+difference, which is right: at 16:18 the session is complete and legitimately known.
+
+**Timezone handling is explicit.** Daily bars are tz-naive, hourly bars and t0 are
+tz-aware ET. Stripping the tz shifts by 4-5 hours and by a *different* amount in
+summer and winter -- the Phase 1 step 2 error in a new place. Naive stamps are read
+as ET; a naive t0 against an aware index is refused rather than guessed.
