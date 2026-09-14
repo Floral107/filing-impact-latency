@@ -797,3 +797,75 @@ counted as a rejection.
 
 Scaling to the listed universe: ~10,000 in-session events with full features,
 ~1,100 of them expected to produce an observed latency at the calibrated k.
+
+---
+
+## Phase 4 - Models
+
+### Step 1-2 - Dataset assembly and naive baselines
+
+**Dataset.** 3,396 in-session events from 921 tickers, 319 observed (9.4%),
+3,077 censored. Event-level funnel:
+
+| stage | count |
+|---|---|
+| outside session (latency unobservable) | 69,782 |
+| no material item (9.01/5.07 only) | 4,664 |
+| insufficient bars / no variance profile | 1,205 |
+| **kept** | **3,396** |
+
+The 9.4% exit rate matches the deconvolution's 11.3% closely enough to confirm
+the consolidated `event_path` did not drift from the analysis script it replaced.
+A 40-ticker smoke test had shown 2.3%, which was small-sample noise (5 expected,
+1 observed) rather than a bug -- worth checking rather than assuming either way.
+
+**The censoring demonstration, on real data:**
+
+| | |
+|---|---|
+| naive median of *observed* durations | **1 bar** |
+| Kaplan-Meier median | **UNDEFINED** |
+| S(H), share never resolving | **90.6%** |
+
+S(t): 0.966 at t=0, 0.952 at t=1, 0.946 at t=2, 0.930 at t=6, 0.917 at t=13,
+0.906 at t=35. The naive median is not a worse estimate of the same quantity --
+it answers a different question, computed over the 9.4% that resolved, which are
+exactly the fast ones.
+
+**The KM gate has fired decisively.** The curve plateaus at 0.906 and never
+approaches 0.5. A ~90% cure fraction means the mixture-cure component is
+mandatory, not optional.
+
+**Baselines (Harrell's C):**
+
+| baseline | C-index | vs constant |
+|---|---|---|
+| constant | 0.5000 | - |
+| by 8-K item | **0.6385** | +0.1385 |
+| by liquidity decile | 0.5532 | +0.0532 |
+
+**CORRECTION to step 6.** I recorded that no item beats 2.02 for in-session
+impact, all clustering at 7.5-10.3%. On 3,396 events instead of 273:
+
+| item | n | exit rate |
+|---|---|---|
+| **2.02 Results** | 745 | **17.9%** |
+| 7.01 Reg FD | 761 | 8.5% |
+| 8.01 Other events | 724 | 7.3% |
+| 5.02 Officer departure | 614 | 6.2% |
+| 1.01 Material agreement | 327 | 5.2% |
+
+Earnings carry 2-3x the impact rate of any other item. The step-6 estimate came
+from n=87 and was too noisy to see it. Widening the item filter was still the
+right call -- it took observed events from 133 to 319 -- but the stated reason
+("no item is richer") was wrong.
+
+Liquidity shows no clean monotone effect (decile 0: 9.1%, decile 3: 12.4%,
+decile 9: 8.8%), which does not support the Hong-Lim-Stein prediction here --
+though see the caveat below before reading anything into that.
+
+**Caveat on the C-index at this censoring rate.** With 90.6% censored, a risk
+score built from group exit rates ranks mostly *whether* impact is detected, not
+*when*. The 0.6385 is real signal but largely detection signal. Separating the two
+is exactly what the mixture-cure model is for, and until it is fitted these
+baselines should be read as detection baselines.
