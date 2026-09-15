@@ -1,6 +1,6 @@
 # SPEC — Event → Price-Impact Latency Model
 
-**Status:** Phase 0 locked. Phase 1 in progress — EDGAR client, filing index, survivorship-free event enumeration. Running log in [NOTES.md](NOTES.md).
+**Status:** Phases 0-4 complete, Phase 5 (evaluation) in progress. Running log in [NOTES.md](NOTES.md).
 
 **Problem.** For a US-listed stock, an information event arrives at `t0`. Predict the
 **latency**: how long after `t0` the abnormal price move materialises. Output is a
@@ -82,6 +82,7 @@ flowchart TB
 
 | 12 | **Intraday bars** | **Hourly**, 7 bars/session. Cache accumulates across fetches and rescales on splits. | Yahoo serves 730 days and refuses older ranges; the window slides, so uncached history is lost permanently. |
 | 13 | **Intraday noise band** | Per-slot **cumulative variance profile**, not `σ·√n`. | Slot 0 carries the overnight gap (~17.5h of calendar risk in one bar) and the last slot spans 30 min. Bars are not exchangeable. |
+| 14 | **Evaluation protocol** | Expanding **walk-forward**, 5 folds after a 30% training block, cut between calendar dates, **10-day purge** before each boundary. Baselines and standardisation fitted on training rows only; uncertainty by **resampling days**. | A single row-position cut split a trading day, let 58 training labels read test-period prices, and via a concatenated baseline scored the item baseline on its own test labels (0.6351 reported vs 0.6253 clean). |
 
 **Sensitivity axes** (Phase 2c): `k` (or target false-exit rate) × `H`. Not `p` — that constant no longer exists.
 

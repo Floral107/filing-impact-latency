@@ -1035,3 +1035,85 @@ and held fixed; only the evaluation is resampled. A full bootstrap would refit o
 resampled training data too, at ~9 minutes per EM fit, which is hundreds of
 core-hours. So these intervals *understate* total uncertainty, and the conclusion
 -- no detectable timing signal -- is if anything strengthened by that.
+
+---
+
+## Phase 5 - Evaluation
+
+### Step 1 - Purged walk-forward, and the timing signal comes back
+
+**Two leaks in Phase 4's single 75/25 row-position cut, now measured:**
+
+| leak | measured |
+|---|---|
+| a trading day split across the boundary | 2026-01-20: 3 events in train, 10 in test |
+| training labels able to read test-period prices (five-session window) | 58 events within 10 days of the boundary |
+
+**A third leak, in committed evaluation code.** `group_baseline` was called on
+train and test concatenated, so each item's exit rate absorbed the test set's own
+labels. Item baseline on that cut: **0.6351 as reported, 0.6253 with train-only
+rates.** The baseline every Phase 4 model was compared against was inflated -- which
+understated the models rather than overstating them.
+
+**Protocol.** Expanding window, 5 test folds of ~800 events after a 30%
+training-only block, boundaries snapped to calendar dates, training events within
+10 calendar days of each boundary purged (Lopez de Prado 2018, ch. 7). Features
+standardised and baseline rates estimated on training rows only.
+
+| fold | test from | train n/obs | test n/obs | purged | C item | C hazard | C cure | C shuffled |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 2024-12-30 | 1,685/180 | 800/89 | 35 | 0.5765 | 0.6046 | 0.6056 | 0.5303 |
+| 1 | 2025-04-28 | 2,446/269 | 823/59 | 74 | 0.5932 | 0.6274 | 0.6413 | 0.4634 |
+| 2 | 2025-08-15 | 3,229/326 | 780/80 | 114 | 0.6786 | 0.6401 | 0.6452 | 0.4812 |
+| 3 | 2025-12-17 | 4,073/405 | 810/104 | 50 | 0.6028 | 0.6282 | 0.6412 | 0.5210 |
+| 4 | 2026-04-30 | 4,844/503 | 792/78 | 89 | 0.6345 | 0.6829 | 0.6831 | 0.5491 |
+| **mean** | | | | | **0.6171** | **0.6366** | **0.6433** | **0.5090** |
+
+**The null test passes.** With labels shuffled among training events within each
+calendar week, out-of-sample C collapses to 0.509. Nothing other than the features
+is carrying the detection signal.
+
+**Detection gain over the clean baseline: consistent, not established.** Both
+models win in 4 of 5 folds (fold 2's baseline is unusually strong). Paired across
+folds: hazard +0.0195 (t=1.30, p=0.26), mixture-cure +0.0262 (t=1.71, p=0.16).
+Five folds cannot settle a gain this size.
+
+**CORRECTION to Phase 4 steps 3 and 5 -- timing is weakly predictable.** Pooling
+out-of-sample predictions across folds reached **410 resolved events on 235
+days**, the ~400 the power calculation asked for. Rank correlation between
+predicted conditional survival and actual duration, ranked within each fold
+before pooling so a between-fold shift cannot pass for skill:
+
+| model | rho | 95% CI, events iid | 95% CI, days resampled | permutation p |
+|---|---|---|---|---|
+| mixture-cure (timing part) | **+0.1284** | [+0.030, +0.224] | **[+0.020, +0.243]** | **0.011** |
+| plain hazard | +0.0213 | [-0.075, +0.123] | [-0.084, +0.126] | 0.659 |
+
+The single-cut estimate (+0.099 on 161 events) was the same effect, underpowered.
+The combined hazard model still sees none of it: **the timing signal is only
+recoverable once "whether" and "when" are modelled separately.**
+
+**The obvious objection, checked.** Data from 2026-01-20 on had already been used
+in the Phase 4 timing test, so the pooled result is partly a second look:
+
+| subset | n | rho | 95% CI (days) | permutation p |
+|---|---|---|---|---|
+| never used in any timing test | 249 | +0.1340 | [-0.012, +0.281] | 0.034 |
+| reused from the Phase 4 test | 161 | +0.1217 | [-0.056, +0.291] | 0.123 |
+
+The effect size on data never seen before matches the reused period, so the pooled
+result is not riding on it. Alone, the fresh subset is borderline: permutation
+p=0.034 with a bootstrap interval that just includes zero.
+
+**How much to believe it.** A real but small effect -- rho of 0.13 is about 1.7% of
+rank variance -- with per-fold estimates from +0.003 to +0.233, none negative.
+What would make it wrong or smaller than it looks:
+
+1. It is conditional on the low-pi basin of a weakly identified mixture. pi landed
+   at 0.110-0.121 in every fold from the same start, but the high-pi basin had the
+   higher likelihood on the full data and was not evaluated.
+2. The mixture-cure model was chosen after the hazard model failed, so this is not
+   a pre-registered test of that model.
+3. Day clustering turned out to matter little for resolved events (~1.7 per day),
+   so event-level and day-level intervals barely differ. The dependence concern
+   was real; its size here is small.
