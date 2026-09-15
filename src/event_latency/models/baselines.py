@@ -108,13 +108,23 @@ def constant_baseline(frame: pd.DataFrame) -> np.ndarray:
     return np.zeros(len(frame))
 
 
-def group_baseline(frame: pd.DataFrame, by: str, horizon: int) -> np.ndarray:
-    """Risk = the group's exit rate. Groups seen fewer than MIN_GROUP times fall
-    back to the overall rate rather than to a value fitted on a handful of events."""
+def group_baseline(
+    frame: pd.DataFrame, by: str, horizon: int, apply_to: pd.DataFrame | None = None
+) -> np.ndarray:
+    """Risk = the group's exit rate, estimated on `frame` and scored on `apply_to`.
+
+    `apply_to` defaults to `frame` itself, which is in-sample. Out of sample it
+    must be the test rows and `frame` must be training rows *only*: Phase 4
+    passed train and test concatenated, so each group's rate absorbed the test
+    set's own labels and the baseline was scored with the answers partly in hand.
+    Groups seen fewer than MIN_GROUP times fall back to the overall rate rather
+    than to a value fitted on a handful of events.
+    """
+    target = frame if apply_to is None else apply_to
     counts = frame[by].value_counts()
     # Bracket access, not attribute: the label column is called "observed", which
     # shadows GroupBy.observed -- `.observed` returns the groupby's own flag.
     rates = frame.groupby(by, observed=True)["observed"].mean()
     overall = float(frame["observed"].mean())
     usable = rates.where(counts >= MIN_GROUP, overall)
-    return frame[by].map(usable).fillna(overall).to_numpy(dtype=float)
+    return target[by].map(usable).fillna(overall).to_numpy(dtype=float)

@@ -113,3 +113,16 @@ def test_the_observed_column_does_not_shadow_the_groupby_flag():
     frame = _frame()
     rates = frame.groupby("item", observed=True)["observed"].mean()
     assert isinstance(rates, pd.Series) and len(rates) == 3
+
+
+def test_out_of_sample_rates_ignore_the_labels_they_are_scored_on():
+    """Phase 4 concatenated train and test before computing group rates, so the
+    test set's own labels leaked into the baseline it was scored with."""
+    train, test = _frame(seed=1), _frame(seed=2)
+    flipped = test.assign(observed=~test["observed"])
+
+    clean = lambda t: group_baseline(train, "item", 35, apply_to=t)
+    assert np.allclose(clean(test), clean(flipped))
+
+    leaky = lambda t: group_baseline(pd.concat([train, t]), "item", 35)[len(train):]
+    assert not np.allclose(leaky(test), leaky(flipped))
