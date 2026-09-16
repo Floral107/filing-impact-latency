@@ -1,6 +1,7 @@
 # SPEC — Event → Price-Impact Latency Model
 
 **Status:** Phases 0-4 complete, Phase 5 (evaluation) in progress. Running log in [NOTES.md](NOTES.md).
+Latest result: per-event timing is weakly predictable (ρ = +0.128 out of sample, walk-forward) — only once "whether" and "when" are modelled separately.
 
 **Problem.** For a US-listed stock, an information event arrives at `t0`. Predict the
 **latency**: how long after `t0` the abnormal price move materialises. Output is a
@@ -8,52 +9,47 @@ distribution over elapsed time — not direction, not magnitude.
 
 ---
 
-## Architecture
+## Architecture (v1, intraday)
 
 ```mermaid
 flowchart TB
     subgraph SRC["1 · Event sources (pluggable interface)"]
         direction LR
-        E1["<b>EDGAR</b><br/>8-K Item 2.02<br/>t0 = acceptanceDateTime<br/><i>v0 — populated</i>"]
-        E2["<b>News feed</b><br/>S&amp;P Global<br/><i>v1 — slot reserved</i>"]
+        E1["<b>EDGAR 8-K</b><br/>all material items<br/>(excl. 9.01, 5.07)<br/>t0 = acceptanceDateTime"]
+        E2["<b>News feed</b><br/>S&amp;P Global<br/><i>slot reserved, not built</i>"]
     end
 
-    E1 --> EV["<b>events</b><br/>(cik, ticker, t0, form, item)"]
+    E1 --> EV["<b>events</b><br/>(cik, ticker, t0, items)<br/><i>in-session only</i>"]
     E2 -.-> EV
-
-    UNI["<b>2 · Universe filter</b><br/>market cap band · $ volume · price<br/><i>all config parameters</i>"] --> EV
-
     EV --> LBL
-    PX["<b>3 · Prices</b><br/>daily adjusted bars<br/>+ market index"] --> MM
 
-    subgraph LBL["4 · Label construction — the core"]
+    PX["<b>2 · Prices</b><br/>hourly bars, yfinance<br/>SPY as the market"] --> MM
+
+    subgraph LBL["3 · Label construction — the core"]
         direction TB
-        MM["<b>Market model</b><br/>fit α,β on [-250,-30]<br/>AR = r - (α + β·r_mkt)"]
-        MM --> CAR["<b>CAR(0,τ)</b>"]
-        MM --> BAND["<b>Noise band σᵢ(τ)</b><br/>bootstrapped from<br/>pre-event CARs"]
-        BAND --> CAL["<b>Calibrate k</b><br/>simulate null paths →<br/>k s.t. false-exit rate = 5%"]
-        CAR --> EXIT{"first τ where<br/>|CAR| ≥ k·σᵢ(τ)<br/>within H?"}
+        MM["<b>Market model</b><br/>fit α,β on sessions [-120,-10]<br/>AR = r - (α + β·r_mkt)"]
+        MM --> CAR["<b>CAR(0,n)</b><br/>from the first bar starting after t0"]
+        MM --> BAND["<b>Noise band σᵢ(n)</b><br/>per-slot variance profile"]
+        BAND --> CAL["<b>k = 3.49</b><br/>placebo windows,<br/>5% false-exit rate"]
+        CAR --> EXIT{"first bar where<br/>|CAR| ≥ k·σᵢ(n)<br/>within 35 bars?"}
         CAL --> EXIT
-        EXIT -->|yes| OBS["<b>(τ hours, observed=1)</b>"]
-        EXIT -->|no| CEN["<b>(H hours, observed=0)</b><br/><i>= the no-impact class</i>"]
+        EXIT -->|yes| OBS["<b>(n bars, observed=1)</b>"]
+        EXIT -->|no| CEN["<b>(35 bars, observed=0)</b><br/><i>never resolves, or slow</i>"]
     end
 
     OBS --> DS
     CEN --> DS
 
-    FEAT["<b>5 · Features</b><br/>event · firm · market state · pre-event<br/>⛔ hard assertion: source_ts &lt; t0"] --> DS
+    FEAT["<b>4 · Features</b><br/>item codes · clock · run-up · volume · volatility · liquidity<br/>⛔ read through pit.before, asserted ≤ t0"] --> DS
 
-    DS["<b>dataset</b><br/>(X, duration, observed)"] --> MOD
+    DS["<b>dataset</b><br/>5,725 in-session events<br/>595 observed"] --> MOD
 
-    subgraph MOD["6 · Models"]
+    subgraph MOD["5 · Models"]
         direction LR
-        M0["baselines<br/><i>medians</i>"] --> M1["discrete-time<br/>hazard"] --> M2["Cox / AFT"] --> M3["GBM survival"]
+        M0["baselines<br/><i>Kaplan–Meier, by item</i>"] --> M1["discrete-time<br/>hazard"] --> M2["mixture-cure<br/><i>whether vs when</i>"]
     end
 
-    MOD --> EVAL["<b>7 · Evaluation</b><br/>walk-forward split · C-index · IBS<br/>calibration · <b>null test</b>"]
-
-    KM["<b>Kaplan–Meier gate</b><br/>does S(H) plateau &gt;&gt; 0?"] -.->|"yes → cure fraction<br/>two-stage returns"| MOD
-    DS --> KM
+    MOD --> EVAL["<b>6 · Evaluation</b><br/>purged walk-forward · C-index<br/>day-resampled CIs · <b>null test</b>"]
 
     style LBL fill:#fff4e6,stroke:#d97706,stroke-width:2px
     style FEAT fill:#fee,stroke:#c00
@@ -65,68 +61,73 @@ flowchart TB
 
 ## Locked decisions
 
+Values marked *v0* are the superseded daily-resolution design, kept for the record.
+
 | # | Decision | Value | Rationale (one line) |
 |---|---|---|---|
-| 1 | **Event sources** | Two-source interface. v1 uses **all material 8-K items** — excluding 9.01 (an attachment marker, not an event) and 5.07 (shareholder votes, no price impact). | No item beats 2.02 for in-session impact (all 1.5–2.1x lift), so the union is the only way to reach a usable sample: ~1,130 observed latencies vs ~11,500 censored. |
-| 1b | **Second source** | **S&P Global news**, not Yahoo. Slot reserved, built after v0. | Yahoo/`yfinance` `.news` appears to return only recent articles with no historical archive — unusable for a backtest. *To verify in Phase 1.* |
-| 2 | **Universe** | **Config parameters**, not hardcoded: `min_market_cap`, `max_market_cap`, `min_dollar_volume`, `min_price`. Defaults **$300M–$5B, >$1M/day, >$5**. | Size is a first-class experimental axis (Hong–Lim–Stein); also a feature and an eval breakdown. |
-| 3 | **Impact** | Terminal `CAR_H`, **smoothed**: mean of `CAR(0,τ)` over the last 5 days of the window. | Peak \|CAR\| is upward-biased by construction. Smoothing cuts target sd ~√5 for free. |
-| 4 | **Latency** | First τ where `\|CAR(0,τ)\| ≥ k·σᵢ(τ)`, with **σᵢ(τ) = σᵢ(1)·√τ** from the pre-event window. **k = 3.34**, calibrated on placebo windows to a 5% false-exit rate over [0,H]. | Absolute band, not `p·\|CAR_H\|` — the relative version can never censor and injects a spurious mid-window signal. Per-stock τ-scaling is *not* estimated: split-half log-corr 0.089 says it is noise, and a pooled constant is what k already is. |
-| 5 | **Time unit** | **Elapsed trading hours.** Overnight/weekends do not count. v0 daily bars → durations in multiples of 6.5h. | Storing hours now means v1 intraday refines resolution with no schema change and no relabelling. |
-| 6 | **Horizon H** | **20 trading days (130 trading hours).** Sensitivity at {5, 20, 60}. | Noise grows σ√H while impact does not; 20d balances coverage against the noise floor and contamination risk. |
-| 7 | **No-impact class** | **Right-censored at H**, plus a **mixture-cure** component. The KM gate has fired: p=55.8% signal means the cure fraction is real and large. | "No impact" and "unresolved" are the same observation, but deconvolution corrects only the *aggregate* distribution — individual labels stay contaminated, so the model must carry per-event impact probability. |
-| 8 | **Study period** | **v1 intraday: 2023-10 onwards** (the hourly window, ~50,000 events). Daily: **2015-01-01 – 2026**; 2003–2014 available as a robustness check only. | 2003 is the technical floor (`acceptanceDateTime` is a midnight placeholder before it), but survivorship worsens going back — 85.9% of 2005's 8-K filers are gone vs 46.3% of 2020's. |
-| 9 | **Event enumeration** | `full-index/{y}/QTR{q}/**master.idx**`, not `company_tickers.json`. | The ticker file is a snapshot of survivors; 85.9% of 2005 8-K filers are absent from it. |
-| 10 | **Price source** | **yfinance**: daily (full history) + **hourly (730-day rolling window)**, split- and dividend-adjusted, cached to Parquet. Alpaca rejected for intraday too. | Alpaca has no data before 2016 on *any* plan, and its free tier serves the `iex` feed (~2.5% of volume), so daily closes are not official closing-auction prices. |
-| 11 | **Ticker-reuse guard** | An event is usable only if its ticker has >=250 trading days of history *before* t0. | Delisted tickers get reassigned. "BBBY" today returns 38 bars from 2026 with no error; joining a 2019 event to it prices the wrong company. |
+| 1 | **Event sources** | Two-source interface. v1 uses **all material 8-K items**, excluding 9.01 (an attachment marker, not an event) and 5.07 (shareholder votes, no price impact). | Item 2.02 carries the most impact — 17.9% in-session exit rate against 5.2–8.5% for every other item — but alone gives too few resolutions. The union took observed in-session events from 133 to 319 (5,205 tickers) and 595 on the full archive. *Revised: the original rationale, "no item beats 2.02", came from 87 events and was wrong.* |
+| 1b | **Second source** | **S&P Global news**, not Yahoo. Slot reserved, never built. | Yahoo/`yfinance` `.news` appears to return only recent articles with no historical archive — unusable for a backtest. |
+| 2 | **Universe** | **Every listed ticker with ≥3,000 hourly bars** and enough history for the estimation window. The planned $300M–$5B / >$1M/day / >$5 filter is **not implemented**. | A point-in-time market cap needs shares outstanding from XBRL; `yfinance`'s `marketCap` is today's value, so filtering an older event on it is look-ahead. Size is neither a filter nor an evaluation slice yet. |
+| 3 | **Impact** | An event **has impact** if its CAR path leaves the noise band within the horizon; otherwise it is censored. | Replaces the planned smoothed terminal `CAR_H`, which was never used. With an absolute band, "did the path exit" defines impact and "when" defines latency on the same yardstick. |
+| 4 | **Latency** | First hourly bar n where `\|CAR(0,n)\| ≥ k·σᵢ(n)`, with σᵢ(n) from the per-slot variance profile (decision 13) and **k = 3.49**, calibrated on placebo windows to a 5% false-exit rate over the horizon. *v0: σᵢ(1)·√τ, k = 3.34.* | Absolute band, not `p·\|CAR_H\|` — the relative version can never censor and injects a spurious mid-window signal. Per-stock τ-scaling measured as noise (split-half log-corr 0.089), so it is not estimated. |
+| 5 | **Time unit** | **Hourly bars counted from the first reactable bar** (`duration_bars`). Overnight and weekends do not count. | One bar is one trading hour except the session's last, which is 30 minutes. v1 refined resolution without a schema change, as intended. |
+| 6 | **Horizon H** | **35 hourly bars (5 sessions).** *v0: 20 trading days.* | Noise grows with H while impact does not. Deconvolution put no in-session signal beyond ~13 bars (CI 0–8.2%), so five sessions covers it with margin. |
+| 7 | **No-impact class** | **Right-censored at H**, plus a **mixture-cure** component. The KM gate fired: S(H) plateaus at 0.906. | "No impact" and "unresolved" are the same observation, but deconvolution corrects only the *aggregate* distribution — individual labels stay contaminated, so the model carries a per-event impact probability. |
+| 8 | **Study period** | **v1 intraday: 2023-10 onwards** (the hourly window). *v0 daily: 2015-01-01 – 2026*; 2003–2014 available as a robustness check only. | 2003 is the technical floor (`acceptanceDateTime` is a midnight placeholder before it), but survivorship worsens going back — 85.9% of 2005's 8-K filers are gone vs 46.3% of 2020's. |
+| 9 | **Event enumeration** | Discovery via **`company_tickers.json` + the submissions API**. `master.idx` is kept only to *measure* survivorship. | Reversed in Phase 1: `master.idx` is survivorship-free, but delisted companies cannot be priced on any available source, so the universe collapses to survivors at the price join anyway. |
+| 10 | **Price source** | **yfinance**: daily (full history) + **hourly (730-day rolling window)**, split- and dividend-adjusted, cached to Parquet. Alpaca rejected. | Alpaca has no data before 2016 on *any* plan, and its free tier serves the `iex` feed (~2.5% of volume), so daily closes are not official closing-auction prices. |
+| 11 | **Ticker-reuse guard** | An event needs **120 sessions of hourly history** before its first reactable bar, plus 60 daily sessions for features. *v0: 250 trading days.* | Delisted tickers get reassigned. "BBBY" today returns 38 bars from 2026 with no error; an older event joined to it would price the wrong company. The history requirement rejects that case automatically. |
 | 12 | **Intraday bars** | **Hourly**, 7 bars/session. Cache accumulates across fetches and rescales on splits. | Yahoo serves 730 days and refuses older ranges; the window slides, so uncached history is lost permanently. |
 | 13 | **Intraday noise band** | Per-slot **cumulative variance profile**, not `σ·√n`. | Slot 0 carries the overnight gap (~17.5h of calendar risk in one bar) and the last slot spans 30 min. Bars are not exchangeable. |
 | 14 | **Evaluation protocol** | Expanding **walk-forward**, 5 folds after a 30% training block, cut between calendar dates, **10-day purge** before each boundary. Baselines and standardisation fitted on training rows only; uncertainty by **resampling days**. | A single row-position cut split a trading day, let 58 training labels read test-period prices, and via a concatenated baseline scored the item baseline on its own test labels (0.6351 reported vs 0.6253 clean). |
 
-**Sensitivity axes** (Phase 2c): `k` (or target false-exit rate) × `H`. Not `p` — that constant no longer exists.
+**Sensitivity axes:** `k` (or the target false-exit rate) × `H`. *Not yet run for v1.*
 
 ## Required verifications
 
-1. **Null simulation.** Pure-noise CAR paths at each stock's own σ, through the real labelling code. This is the label's null distribution; every later result is read against it.
-2. **Arcsine check.** Time-to-peak-\|CAR\| kept as a *diagnostic only*. If its distribution looks arcsine (U-shaped, mass at both ends), the events are noise.
-3. **Literature replication.** Labels must reproduce: continuation-signed drift, stronger in small caps, stronger on Fridays (DellaVigna–Pollet), stronger on congested days (Hirshleifer–Lim–Teoh).
-4. **Hand-audit 10 events** end to end, plotted, before any modelling.
-5. **Kaplan–Meier gate.** If S(H) plateaus well above 0 there is a cure fraction and the two-stage design returns — decided by evidence, not by argument.
+1. **Null simulation.** **Done** — placebo windows at daily and hourly resolution; `k` is calibrated on them.
+2. **Arcsine check** on time-to-peak \|CAR\|, as a diagnostic. **Not done.**
+3. **Literature replication** — continuation-signed drift, stronger in small caps, on Fridays (DellaVigna–Pollet), on congested days (Hirshleifer–Lim–Teoh). **Not done properly:** coefficient signs only, and `is_friday` points the DellaVigna–Pollet way with no power (p = 0.45).
+4. **Hand-audit 10 events** end to end, plotted. **Not done** — skipped when the project pivoted to intraday.
+5. **Kaplan–Meier gate.** **Done, fired** — S(H) plateaus at 0.906; mixture-cure built.
+6. **Null test on the models.** **Done** — labels shuffled within weeks collapse out-of-sample C to 0.509.
 
 ## Deliberately deferred
 
 | Item | Why deferred | Revisit at |
 |---|---|---|
-| **Press-release vs filing timestamp gap.** For 2.02 the wire release precedes the 8-K, so `acceptanceDateTime` ≠ information time. Biases latency toward zero. Candidate fix: parse the timestamp in EX-99.1. | Architecture-neutral; needs real filings to size the problem. | Phase 1 |
-| News source integration | v0 must work on one clean source first | after v0 |
-| Intraday bars; Alpaca free tier is IEX-only (~2-3% of volume) | Unknown whether IEX coverage is adequate for mid-caps | v1 |
-| Fama-French 3/5-factor vs single-factor market model | Only matters if residuals show factor structure | Phase 2a |
-| Changepoint labels (PELT / BOCPD) | Third view; only if the primary label survives | Phase 2c |
-| Mixture-cure survival model | Conditional on the KM gate | Phase 4 |
+| **Press-release vs filing timestamp gap.** The wire release can precede the 8-K, so `acceptanceDateTime` may be later than the information. **Now central:** every v1 event is in-session, where the gap falls inside trading hours and shifts the latency clock directly. Checks: abnormal movement in the bars *before* t0; timestamps inside EX-99.1. | Mostly invisible at daily resolution; v1 made it matter. | **Phase 5, next** |
+| High-π basin of the mixture-cure model | The timing result was evaluated only in the low-π basin; the high-π basin fit the full data better. Slow to converge. | Phase 5 |
+| Valid standard errors for mixture-cure coefficients | EM passes fractional weights as `freq_weights`, inflating N; needs Louis' method or a refitting bootstrap. | Phase 5 |
+| Point-in-time market cap (the universe filter) | Needs XBRL shares outstanding | when size matters |
+| Cox / AFT / gradient-boosted survival models | The plain hazard model found no timing signal; separating "whether" from "when" mattered more than flexibility, and 595 resolutions will not support a GBM. | only if the timing signal strengthens |
+| News source integration | One clean source first | after v1 |
+| Fama-French factors vs the single-factor SPY model | Only matters if residuals show factor structure; untested | Phase 5 |
+| Changepoint labels (PELT / BOCPD) | A third view; only if the primary label survives | later |
 
 ## Known limitations we cannot fix
 
-**Latency is only observable when the market is open at `t0`.** Step 5, hourly
-bars: for filings arriving outside trading hours (85%+ of Item 2.02), 75.5% of
-detected impact lands in the first tradeable bar — the opening auction — because
-that is the first moment the market *can* react. Latency there is not zero, it is
-unobservable. For in-session filings, only 40% resolve immediately and 60% resolve
-later in the same session, median ~2 hours. **The measurable population is the
-in-session subsample**, ~4.9% of Item 2.02 events (~2,457 in the hourly window).
-Widening beyond Item 2.02 is the route to a usable sample size.
+**Latency is only observable when the market is open at `t0`.** For filings arriving
+outside trading hours — more than 90% of material 8-Ks in the hourly window — the
+opening auction is the first moment the market can react, and it takes it: ~73–76%
+of detected impact lands in the first tradeable bar. Latency there is unobservable,
+not zero. **The measurable population is in-session filings:** 5,725 events across
+1,508 tickers, 595 with detected impact. Deconvolved against placebo windows (1,362
+in-session events), ~57% of their impact arrives within the first hour and ~43%
+later, essentially all of it within two sessions.
+
+**The mixture's components are weakly identified.** The data pin the overall survival
+curve (implied S(H) 0.86–0.90 against Kaplan–Meier's 0.899) far more tightly than its
+split into "never resolves" and "resolves slowly" (π anywhere from 0.11 to 0.52
+across starting values). A single fitted π is one point in a poorly determined
+range, and the timing result is conditional on the basin it was fitted in.
 
 **Daily resolution cannot answer the research question.** Measured against a
-placebo null (step 3): at the calibrated k, **79.8% of detected real events
-resolve on day 0**, and the late-resolving tail is mostly noise — real events
-exit late at 5.2% versus 3.7% for placebo windows, so only ~29% of "slow" labels
-carry signal. The latency label at daily resolution is ~80% zeros with a
-noise-dominated tail. A survival model fitted to it would learn *whether there
-was a large day-0 move*, which is detection wearing a latency costume — exactly
-the Phase 0 failure mode. **Intraday resolution is not a v1 refinement; it is the
-only way to measure the target variable.** What v0 can honestly deliver is the
-detection stage (real 25.8% vs placebo 5.0% at k=3.34 — a 5x lift) plus this
-negative result.
-
+placebo null: at the calibrated k, **79.8% of detected real events resolve on day
+0**, and the late-resolving tail is mostly noise — real events exit late at 5.2%
+versus 3.7% for placebo windows, so only ~29% of "slow" labels carry signal. A
+survival model fitted to that label learns *whether there was a large day-0 move*,
+which is detection wearing a latency costume. This is why v1 is intraday.
 
 **The universe is survivors-only.** Neither free source serves delisted price
 history: yfinance returns nothing for TWTR, SIVB or FRC. EDGAR enumerates events
@@ -153,6 +154,7 @@ Bernard & Thomas (JAR 1989, JAE 1990) · [Hong, Lim & Stein 2000](https://online
 [Hirshleifer, Lim & Teoh 2009](https://onlinelibrary.wiley.com/doi/abs/10.1111/j.1540-6261.2009.01501.x) ·
 [Cohen, Malloy & Nguyen 2020](https://onlinelibrary.wiley.com/doi/abs/10.1111/jofi.12885) ·
 [Loughran & McDonald 2011](https://onlinelibrary.wiley.com/doi/10.1111/j.1540-6261.2010.01625.x) ·
+López de Prado, *Advances in Financial Machine Learning* (2018), ch. 7 ·
 [SEC EDGAR filing status](https://www.sec.gov/submit-filings/filer-support-resources/how-do-i-guides/determine-status-my-filing)
 
 Theory background in Hungarian: [ELMELET.md](ELMELET.md)
