@@ -116,3 +116,45 @@ def test_every_rejection_carries_a_reason(monkeypatch):
         k=3.49, horizon=35, est_sessions=120, gap_sessions=10, start="2023-01-01")
     assert sum(rejected.values()) == 2
     assert all(isinstance(r, str) and r for r in rejected)
+
+
+# --- the clock check: movement before t0 ------------------------------------
+
+def test_pre_event_z_picks_up_a_move_two_bars_before_the_anchor():
+    """A +5% jump in bar -2 lies wholly before t0. The check must see it there,
+    and nowhere else."""
+    from event_latency.dataset import event_model, pre_event_z
+
+    anchor = 150 * 7 + 3
+    h = _hourly(shock=(anchor - 2, 1.05))
+    m = event_model(h, _market(h.index), h.index[anchor], horizon=35,
+                    est_sessions=120, gap_sessions=10)
+    assert m.anchor == anchor
+    z = pre_event_z(h, m, n_before=3)
+    assert abs(z[1]) > 10
+    assert abs(z[0]) < 4 and abs(z[2]) < 4
+
+
+def test_pre_event_z_uses_the_standard_deviation_of_each_bars_own_slot():
+    """The same 2% move is half a sd in the overnight slot and two sd in the
+    last slot of the session -- bars are not exchangeable."""
+    from event_latency.dataset import EventModel, pre_event_z
+
+    idx = pd.DatetimeIndex(["2024-03-05 15:30", "2024-03-06 09:30", "2024-03-06 10:30"], tz=ET)
+    hourly = pd.DataFrame({"close": [1.0, 1.0, 1.0]}, index=idx)
+    profile = np.array([0.04**2, 0, 0, 0, 0, 0, 0.01**2])
+    m = EventModel(anchor=2, ar=pd.Series([0.02, 0.02, 0.0], index=idx),
+                   profile=profile, slots=pd.Series([6, 0, 1], index=idx))
+    z = pre_event_z(hourly, m, n_before=2)
+    assert z[0] == pytest.approx(0.5)
+    assert z[1] == pytest.approx(2.0)
+
+
+def test_pre_event_z_refuses_to_read_before_the_start_of_the_data():
+    from event_latency.dataset import EventModel, pre_event_z
+
+    idx = pd.DatetimeIndex(["2024-03-06 09:30", "2024-03-06 10:30"], tz=ET)
+    m = EventModel(anchor=1, ar=pd.Series([0.0, 0.0], index=idx),
+                   profile=np.ones(7), slots=pd.Series([0, 1], index=idx))
+    with pytest.raises(ValueError, match="precede the anchor"):
+        pre_event_z(pd.DataFrame({"close": [1.0, 1.0]}, index=idx), m, n_before=3)

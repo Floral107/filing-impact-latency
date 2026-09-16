@@ -556,6 +556,7 @@ source = { editable = "." }
 dependencies = [
     { name = "httpx" },
     { name = "lifelines" },
+    { name = "matplotlib" },
     { name = "pandas" },
     { name = "pyarrow" },
     { name = "pyyaml" },
@@ -572,6 +573,7 @@ dev = [
 requires-dist = [
     { name = "httpx", specifier = ">=0.27" },
     { name = "lifelines", specifier = ">=0.29" },
+    { name = "matplotlib", specifier = ">=3.8" },
     { name = "pandas", specifier = ">=2.2" },
     { name = "pyarrow", specifier = ">=16.0" },
     { name = "pyyaml", specifier = ">=6.0" },

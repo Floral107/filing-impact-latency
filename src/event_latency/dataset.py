@@ -14,8 +14,10 @@ run would let the label drift between runs and make results incomparable.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import time
 
+import numpy as np
 import pandas as pd
 
 from event_latency.edgar.events import events_for_cik, first_reactable_bar
@@ -36,20 +38,30 @@ def in_session(t0: pd.Timestamp) -> bool:
     return SESSION_OPEN <= t0.time() < SESSION_CLOSE
 
 
-def event_path(
+@dataclass(frozen=True)
+class EventModel:
+    """What an event's label is built from.
+
+    Exposed separately from `event_path` so diagnostics -- the hand-audit plots,
+    the check for movement before t0 -- use exactly the numbers the label used
+    rather than a reimplementation of them.
+    """
+
+    anchor: int              # position of the first reactable bar in the hourly index
+    ar: pd.Series            # abnormal returns over the whole hourly index
+    profile: np.ndarray      # per-slot variance of AR in the estimation window
+    slots: pd.Series         # slot-of-day of every bar
+
+
+def event_model(
     hourly: pd.DataFrame,
     market_returns: pd.Series,
     t0: pd.Timestamp,
     horizon: int,
     est_sessions: int,
     gap_sessions: int,
-):
-    """The event's CAR path measured in band-widths, or None if unusable.
-
-    Returns `z`, where `z[n] = |CAR(0,n)| / sigma(n)` and sigma comes from the
-    per-slot variance profile rather than sigma*sqrt(n) -- hourly bars are not
-    exchangeable, since slot 0 carries the overnight gap.
-    """
+) -> EventModel | None:
+    """Fit the event's market model and noise profile, or None if unusable."""
     anchor = first_reactable_bar(hourly.index, t0)
     if anchor is None:
         return None
@@ -67,10 +79,57 @@ def event_path(
     ar = abnormal_returns(stock_returns, market_returns, model)
     slots = slot_of_day(bars)
     profile = variance_profile(ar.reindex(window).dropna(), slots, SESSION_BARS)
+    return EventModel(anchor=i, ar=ar, profile=profile, slots=slots)
 
-    segment = bars[i : i + horizon + 1]
-    band = cumulative_band(profile, slots.reindex(segment).to_numpy())
-    return normalised_path(ar.reindex(segment).fillna(0.0).to_numpy(), band)
+
+def event_path(
+    hourly: pd.DataFrame,
+    market_returns: pd.Series,
+    t0: pd.Timestamp,
+    horizon: int,
+    est_sessions: int,
+    gap_sessions: int,
+):
+    """The event's CAR path measured in band-widths, or None if unusable.
+
+    Returns `z`, where `z[n] = |CAR(0,n)| / sigma(n)` and sigma comes from the
+    per-slot variance profile rather than sigma*sqrt(n) -- hourly bars are not
+    exchangeable, since slot 0 carries the overnight gap.
+    """
+    m = event_model(hourly, market_returns, t0, horizon, est_sessions, gap_sessions)
+    if m is None:
+        return None
+    return normalised_path(*event_segment(hourly, m, horizon))
+
+
+def event_segment(hourly: pd.DataFrame, m: EventModel, horizon: int):
+    """(abnormal returns, noise band) for bars 0..horizon from the anchor.
+
+    The one place the label's inputs are cut, so the audit plots and the label
+    cannot drift apart.
+    """
+    segment = hourly.index[m.anchor : m.anchor + horizon + 1]
+    band = cumulative_band(m.profile, m.slots.reindex(segment).to_numpy())
+    return m.ar.reindex(segment).fillna(0.0).to_numpy(), band
+
+
+def pre_event_z(hourly: pd.DataFrame, m: EventModel, n_before: int) -> np.ndarray:
+    """Abnormal return in each of the `n_before` bars before the anchor, in that
+    bar's own standard deviations. Index 0 is the bar immediately before.
+
+    The label's clock starts at the 8-K's acceptance. If the information reached
+    the market earlier -- an earnings release crossing the wire before the filing
+    -- these bars move more than the same bars before a no-event anchor do.
+
+    Bar -1 is ambiguous for an in-session filing: t0 falls inside it, so it holds
+    minutes on both sides of the acceptance. Bars -2 and earlier lie entirely
+    before t0 and are the clean test.
+    """
+    if m.anchor < n_before:
+        raise ValueError(f"only {m.anchor} bars precede the anchor; need {n_before}")
+    bars = hourly.index[m.anchor - 1 - np.arange(n_before)]
+    sd = np.sqrt(m.profile[m.slots.reindex(bars).to_numpy()])
+    return m.ar.reindex(bars).to_numpy() / sd
 
 
 def rows_for_ticker(
