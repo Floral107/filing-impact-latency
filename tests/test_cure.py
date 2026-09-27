@@ -122,3 +122,16 @@ def test_multistart_beats_the_neutral_start_that_lands_in_the_wrong_basin():
 
     assert best.loglik[-1] >= neutral.loglik[-1]
     assert best.susceptible_prob(frame).mean() < 0.40      # truth 0.25
+
+
+def test_early_censoring_is_scored_at_its_own_bar_not_at_the_horizon():
+    """A window ended at bar 1 by a competing filing was watched for two bars,
+    not thirteen. Scoring it as surviving the whole horizon is strong false
+    evidence that it never resolves, and drags the susceptible fraction down."""
+    frame = _simulate(2000, 0.0, 0.0, base_pi=0.5, base_h=0.2, seed=11)
+    cut = np.random.default_rng(12).random(len(frame)) < 0.6
+    early = cut & (frame["duration_bars"] > 1).to_numpy()
+    frame.loc[early, "duration_bars"] = 1.0
+    frame.loc[early, "observed"] = False
+    fit = fit_mixture_cure(frame, FEATURES, H, inits=FAST)
+    assert fit.susceptible_prob(frame).mean() == pytest.approx(0.5, abs=0.08)

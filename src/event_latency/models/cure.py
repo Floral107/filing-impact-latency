@@ -14,7 +14,7 @@ resolution follows a discrete hazard h(t|x). Overall survival is therefore
 and the likelihood contributions are
 
     observed at d:  pi(x) * f_u(d | x)                         [definitely susceptible]
-    censored at H:  (1 - pi(x)) + pi(x) * S_u(H | x)           [cured, or just slow]
+    censored at c:  (1 - pi(x)) + pi(x) * S_u(c | x)           [cured, or just slow]
 
 The censored term is the whole point: a censored event is no longer assumed to be
 merely slow. It is a *mixture* of "cured" and "slow", and the model apportions it.
@@ -24,7 +24,7 @@ events:
 
     E-step   w_i = 1 for an observed event -- it resolved, so it was susceptible.
              For a censored one, w_i = P(susceptible | survived to H), which is
-             pi*S_u(H) / [(1-pi) + pi*S_u(H)].
+             pi*S_u(c) / [(1-pi) + pi*S_u(c)], c its own censoring bar.
     M-step   refit the cure logit on w, and the discrete hazard on the
              person-period rows weighted by w.
 
@@ -93,10 +93,10 @@ def _cure_design(frame: pd.DataFrame, features: list[str]) -> pd.DataFrame:
     return X
 
 
-def _loglik(pi, su_h, f_u, observed) -> float:
+def _loglik(pi, su_c, f_u, observed) -> float:
     """Observed-data log-likelihood, not the EM complete-data surrogate."""
     obs = np.log(np.clip(pi * f_u, _EPS, None))
-    cen = np.log(np.clip((1.0 - pi) + pi * su_h, _EPS, None))
+    cen = np.log(np.clip((1.0 - pi) + pi * su_c, _EPS, None))
     return float(np.where(observed, obs, cen).sum())
 
 
@@ -189,10 +189,13 @@ def _em(
         # f_u(d) = S_u(d-1) * h(d); S_u(-1) is 1 for an event resolving at d=0
         prior = np.where(durations > 0, su[rows, np.maximum(durations - 1, 0)], 1.0)
         f_u = prior * h[rows, durations]
-        su_h = su[:, -1]
+        # S_u through each censored event's own last bar. A later filing can end
+        # a window early, and scoring that event as if it survived the whole
+        # horizon is strong false evidence that it never resolves.
+        su_c = su[rows, durations]
 
-        path.append(_loglik(pi, su_h, f_u, observed))
-        w = np.where(observed, 1.0, pi * su_h / ((1.0 - pi) + pi * su_h))
+        path.append(_loglik(pi, su_c, f_u, observed))
+        w = np.where(observed, 1.0, pi * su_c / ((1.0 - pi) + pi * su_c))
 
         if len(path) > 1 and abs(path[-1] - path[-2]) < tol:
             converged = True

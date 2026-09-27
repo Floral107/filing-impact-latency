@@ -72,7 +72,14 @@ def test_9_01_and_5_07_are_not_treated_as_events():
 # --- rows_for_ticker rejection accounting ---------------------------------
 
 class _Client:
-    """Stands in for EdgarClient; rows_for_ticker only reads events from it."""
+    """Stands in for EdgarClient: events are stubbed below; the filer's SEC
+    classification is read from here."""
+
+    def __init__(self, entity="operating", sic="2834"):
+        self.entity, self.sic = entity, sic
+
+    def submissions(self, cik):
+        return {"entityType": self.entity, "sic": self.sic}
 
 
 def _stub_events(monkeypatch, pairs):
@@ -90,7 +97,7 @@ def test_outside_session_events_are_rejected_and_counted(monkeypatch):
     h = _hourly()
     rows, rejected = rows_for_ticker(
         _Client(), 1, "AAA", h, pd.DataFrame(), _market(h.index),
-        k=3.49, horizon=35, est_sessions=120, gap_sessions=10, start="2023-01-01")
+        k=3.49, horizon=35, est_sessions=120, gap_sessions=10, start="2023-01-01", quiet_open_z=2.0)
     assert rows == []
     assert rejected == {"outside session": 2}
 
@@ -100,7 +107,7 @@ def test_an_attachment_only_filing_is_rejected_before_any_price_work(monkeypatch
     h = _hourly()
     rows, rejected = rows_for_ticker(
         _Client(), 1, "AAA", h, pd.DataFrame(), _market(h.index),
-        k=3.49, horizon=35, est_sessions=120, gap_sessions=10, start="2023-01-01")
+        k=3.49, horizon=35, est_sessions=120, gap_sessions=10, start="2023-01-01", quiet_open_z=2.0)
     assert rows == [] and rejected == {"no material item": 1}
 
 
@@ -113,7 +120,7 @@ def test_every_rejection_carries_a_reason(monkeypatch):
     h = _hourly()
     _, rejected = rows_for_ticker(
         _Client(), 1, "AAA", h, pd.DataFrame(), _market(h.index),
-        k=3.49, horizon=35, est_sessions=120, gap_sessions=10, start="2023-01-01")
+        k=3.49, horizon=35, est_sessions=120, gap_sessions=10, start="2023-01-01", quiet_open_z=2.0)
     assert sum(rejected.values()) == 2
     assert all(isinstance(r, str) and r for r in rejected)
 
@@ -158,3 +165,96 @@ def test_pre_event_z_refuses_to_read_before_the_start_of_the_data():
                    profile=np.ones(7), slots=pd.Series([0, 1], index=idx))
     with pytest.raises(ValueError, match="precede the anchor"):
         pre_event_z(pd.DataFrame({"close": [1.0, 1.0]}, index=idx), m, n_before=3)
+
+
+# --- sample cleaning: competing filings, a moved open, non-operating filers ---
+
+def test_owned_horizon_stops_at_the_bar_before_the_next_filing():
+    from event_latency.dataset import owned_horizon
+
+    anchors = np.array([100, 105, 200])
+    assert owned_horizon(anchors, 100, 35) == 4        # next filing's first bar is 105
+    assert owned_horizon(anchors, 105, 35) == 35       # the one at 200 is beyond the window
+    assert owned_horizon(anchors, 200, 35) == 35       # nothing later
+
+
+def test_a_filing_in_the_same_bar_does_not_compete():
+    from event_latency.dataset import owned_horizon
+
+    assert owned_horizon(np.array([100, 100, 120]), 100, 35) == 19
+
+
+def _late_morning(h, session=150):
+    """11:15 on `session`: the 10:30 bar contains it, so the 09:30 open is wholly before."""
+    return h.index[session * 7 + 1] + pd.Timedelta(45, "m")
+
+
+def test_a_move_at_the_open_before_a_late_morning_filing_is_caught():
+    from event_latency.dataset import event_model, opening_bar_moved
+
+    h = _hourly(shock=(150 * 7, 1.05))                 # +5% in the session's opening bar
+    t0 = _late_morning(h)
+    m = event_model(h, _market(h.index), t0, 35, 120, 10)
+    assert m.anchor == 150 * 7 + 2
+    assert opening_bar_moved(h, m, t0, 2.0)
+
+
+def test_a_quiet_open_passes():
+    from event_latency.dataset import event_model, opening_bar_moved
+
+    h = _hourly()
+    t0 = _late_morning(h)
+    assert not opening_bar_moved(h, event_model(h, _market(h.index), t0, 35, 120, 10), t0, 2.0)
+
+
+def test_a_first_hour_filing_is_not_checked_because_it_shares_the_opening_bar():
+    from event_latency.dataset import event_model, opening_bar_moved
+
+    h = _hourly(shock=(150 * 7, 1.05))
+    t0 = h.index[150 * 7] + pd.Timedelta(15, "m")       # 09:45
+    assert not opening_bar_moved(h, event_model(h, _market(h.index), t0, 35, 120, 10), t0, 2.0)
+
+
+def _daily_for(h):
+    """Daily bars covering the hourly history, enough for the price features."""
+    first = h.index[0].tz_localize(None).normalize() - pd.Timedelta(400, "D")
+    idx = pd.bdate_range(first, h.index[-1].tz_localize(None).normalize())
+    close = 100.0 * np.cumprod(1 + np.random.default_rng(5).normal(0, 0.01, len(idx)))
+    return pd.DataFrame({"close": close, "volume": 1e6}, index=idx)
+
+
+def _two_filings_same_day(monkeypatch, h):
+    first = _late_morning(h)                                 # first bar 11:30
+    second = h.index[150 * 7 + 4] + pd.Timedelta(45, "m")    # 14:15, first bar 14:30
+    _stub_events(monkeypatch, [(first, "2.02"), (second, "2.02")])
+    return rows_for_ticker(
+        _Client(), 1, "AAA", h, _daily_for(h), _market(h.index),
+        k=3.49, horizon=35, est_sessions=120, gap_sessions=10,
+        start="2023-01-01", quiet_open_z=2.0)
+
+
+def test_a_later_filing_censors_the_earlier_event_at_the_bar_before_it(monkeypatch):
+    """The second filing's first bar is three bars after the first's, so the
+    first event owns bars 0..2 and is censored at 2."""
+    rows, counts = _two_filings_same_day(monkeypatch, _hourly())
+    assert (rows[0]["duration_bars"], rows[0]["observed"]) == (2, False)
+    assert rows[1]["duration_bars"] == 35
+    assert counts == {"(kept) censored early by a later filing": 1}
+
+
+def test_an_event_that_resolves_before_the_next_filing_keeps_its_label(monkeypatch):
+    rows, _ = _two_filings_same_day(monkeypatch, _hourly(shock=(150 * 7 + 2, 1.30)))
+    assert (rows[0]["duration_bars"], rows[0]["observed"]) == (0, True)
+
+
+def test_a_non_operating_filer_is_rejected_and_counted(monkeypatch):
+    """Closed-end funds are typed "other"; commodity pools like USO are typed
+    "operating" and only their SIC code gives them away."""
+    h = _hourly()
+    _stub_events(monkeypatch, [(_late_morning(h), "2.02")])
+    for client in (_Client(entity="other"), _Client(sic="6221")):
+        rows, counts = rows_for_ticker(
+            client, 1, "AAA", h, _daily_for(h), _market(h.index),
+            k=3.49, horizon=35, est_sessions=120, gap_sessions=10,
+            start="2023-01-01", quiet_open_z=2.0)
+        assert rows == [] and counts == {"not an operating company": 1}

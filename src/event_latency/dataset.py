@@ -10,6 +10,11 @@ measurement.
 `k` is not recalibrated here. It comes from config, fixed at the value the
 deconvolution run measured for these exact H/EST/GAP settings. Recalibrating per
 run would let the label drift between runs and make results incomparable.
+
+Three cleaning rules come from the hand-audit (Phase 5 step 2): a later filing
+from the same company censors the event at the bar before its own first bar;
+an event is dropped if the session's opening bar had already moved before t0;
+and filers that are not operating companies are dropped.
 """
 
 from __future__ import annotations
@@ -132,6 +137,58 @@ def pre_event_z(hourly: pd.DataFrame, m: EventModel, n_before: int) -> np.ndarra
     return m.ar.reindex(bars).to_numpy() / sd
 
 
+# Commodity pools such as USO are typed "operating" by the SEC; their abnormal
+# return against SPY is the commodity's price, not the filing's news.
+FUND_SICS = frozenset({"6221"})
+
+
+def _is_operating_company(client, cik: int) -> bool:
+    """The SEC's own classification, less the commodity pools it types as operating."""
+    sub = client.submissions(cik)
+    return sub.get("entityType") == "operating" and str(sub.get("sic") or "") not in FUND_SICS
+
+
+def _anchor_positions(bars: pd.DatetimeIndex, t0s) -> np.ndarray:
+    """Position of every filing's first reactable bar, ascending."""
+    found = (first_reactable_bar(bars, t) for t in t0s)
+    return np.array(sorted(bars.get_loc(a) for a in found if a is not None), dtype=int)
+
+
+def owned_horizon(anchors: np.ndarray, anchor: int, horizon: int) -> int:
+    """The last bar this event owns: the one before the next filing's first bar.
+
+    A later filing inside the window brings its own news, and a crossing after
+    it cannot be credited to this event -- the hand-audit's EME case, where an
+    officer filing was credited with the next morning's earnings gap. The event
+    is censored there instead, the standard treatment for a competing event.
+    Filings sharing this event's first bar are the same moment and do not compete.
+    """
+    later = anchors[anchors > anchor]
+    return horizon if not len(later) else int(min(horizon, later.min() - anchor - 1))
+
+
+def opening_bar_moved(
+    hourly: pd.DataFrame, m: EventModel, t0: pd.Timestamp, threshold: float
+) -> bool:
+    """Had the session's opening bar, wholly before t0, already moved > threshold sd?
+
+    For in-session earnings the release often reaches the market before the open
+    while the 8-K is furnished later that morning: 28.5% of those opening bars
+    clear 2 sd against 4.0% in placebo windows, and the label's clock then starts
+    after the news. Checking one bar keeps the chance of dropping an event by luck
+    near 4.5% at any time of day; checking every earlier bar would drop late
+    filings far more often than early ones.
+
+    A first-hour filing shares the opening bar with the filing, so it cannot be
+    checked this way and is kept.
+    """
+    open_pos = hourly.index.searchsorted(t0.normalize())
+    if open_pos > m.anchor - 2:
+        return False
+    z = pre_event_z(hourly, m, m.anchor - open_pos)[-1]
+    return bool(np.isfinite(z) and abs(z) > threshold)
+
+
 def rows_for_ticker(
     client,
     cik: int,
@@ -145,42 +202,62 @@ def rows_for_ticker(
     est_sessions: int,
     gap_sessions: int,
     start: str,
+    quiet_open_z: float,
 ) -> tuple[list[dict], dict[str, int]]:
-    """Labelled, featurised rows for one ticker's in-session events."""
+    """Labelled, featurised rows for one ticker's in-session events.
+
+    The counter records every event that did not become a plain label: each
+    rejection with its reason, and -- under keys starting "(kept)" -- events kept
+    but censored early by a later filing.
+    """
     rows: list[dict] = []
-    rejected: dict[str, int] = {}
+    counts: dict[str, int] = {}
 
-    def reject(reason: str) -> None:
-        rejected[reason] = rejected.get(reason, 0) + 1
+    def count(reason: str) -> None:
+        counts[reason] = counts.get(reason, 0) + 1
 
-    for t0, items in zip(*_events(client, cik, start)):
+    t0s, items_all = _events(client, cik, start)
+    operating = _is_operating_company(client, cik)
+    anchors = _anchor_positions(hourly.index, t0s)
+
+    for t0, items in zip(t0s, items_all):
         if not (set(item_codes(items)) - NON_EVENT_ITEMS):
-            reject("no material item")
+            count("no material item")
             continue
         if not in_session(t0):
-            reject("outside session")
+            count("outside session")
+            continue
+        if not operating:
+            count("not an operating company")
             continue
         try:
             features = build_features(t0, items, daily)
         except ValueError as exc:
-            reject("untradeable" if "not tradeable" in str(exc) else "short history")
+            count("untradeable" if "not tradeable" in str(exc) else "short history")
             continue
         try:
-            z = event_path(hourly, market_returns, t0, horizon, est_sessions, gap_sessions)
+            m = event_model(hourly, market_returns, t0, horizon, est_sessions, gap_sessions)
         except ValueError:
-            reject("no variance profile")
+            count("no variance profile")
             continue
-        if z is None:
-            reject("insufficient bars")
+        if m is None:
+            count("insufficient bars")
+            continue
+        if opening_bar_moved(hourly, m, t0, quiet_open_z):
+            count("market moved at the open, before t0")
             continue
 
-        duration, observed = label_path(z, k, horizon)
+        owned = owned_horizon(anchors, m.anchor, horizon)
+        if owned < horizon:
+            count("(kept) censored early by a later filing")
+        z = normalised_path(*event_segment(hourly, m, horizon))
+        duration, observed = label_path(z, k, owned)
         rows.append(
             {"ticker": ticker, "t0": t0, "items": items,
              "duration_bars": duration, "observed": observed,
              **{name: f.value for name, f in features.items()}}
         )
-    return rows, rejected
+    return rows, counts
 
 
 def _events(client, cik: int, start: str):
@@ -234,7 +311,7 @@ def main() -> int:
                 client, r.cik, r.ticker, hourly, daily, market_returns,
                 k=lab["k"], horizon=lab["horizon_bars"],
                 est_sessions=lab["est_sessions"], gap_sessions=lab["gap_sessions"],
-                start=lab["start"])
+                start=lab["start"], quiet_open_z=lab["quiet_open_z"])
         except Exception as exc:
             rejected[f"ticker error: {type(exc).__name__}"] = (
                 rejected.get(f"ticker error: {type(exc).__name__}", 0) + 1)
@@ -254,7 +331,7 @@ def main() -> int:
     print(f"\n{len(frame):,} in-session events from {frame.ticker.nunique():,} tickers")
     print(f"observed {frame.observed.sum():,} ({frame.observed.mean():.1%}), "
           f"censored {(~frame.observed).sum():,}")
-    print("rejections:")
+    print("rejections, and events kept but censored early:")
     for key, count in sorted(rejected.items(), key=lambda kv: -kv[1]):
         print(f"  {count:>8,}  {key}")
     return 0

@@ -16,3 +16,7 @@ label:
   est_sessions: 120
   gap_sessions: 10
   start: "2023-10-01"       # the hourly window
+  # Drop an event if the session's opening bar, wholly before t0, had already
+  # moved more than this many sd: the information was out before the 8-K.
+  # Placebo windows trip it 4.4% of the time; in-session earnings 28.5%.
+  quiet_open_z: 2.0
