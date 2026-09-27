@@ -43,6 +43,11 @@ def in_session(t0: pd.Timestamp) -> bool:
     return SESSION_OPEN <= t0.time() < SESSION_CLOSE
 
 
+def primary_item(items: str) -> str:
+    """The first material item code on a filing, or "other" if it has none."""
+    return next((c for c in item_codes(items) if c not in NON_EVENT_ITEMS), "other")
+
+
 @dataclass(frozen=True)
 class EventModel:
     """What an event's label is built from.

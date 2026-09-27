@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from event_latency.dataset import NON_EVENT_ITEMS, event_path, in_session, rows_for_ticker
+from event_latency.dataset import NON_EVENT_ITEMS, event_path, in_session, primary_item, rows_for_ticker
 
 ET = "America/New_York"
 
@@ -258,3 +258,10 @@ def test_a_non_operating_filer_is_rejected_and_counted(monkeypatch):
             k=3.49, horizon=35, est_sessions=120, gap_sessions=10,
             start="2023-01-01", quiet_open_z=2.0)
         assert rows == [] and counts == {"not an operating company": 1}
+
+
+def test_primary_item_skips_the_attachment_marker():
+    assert primary_item("9.01,2.02") == "2.02"
+    assert primary_item("7.01,9.01") == "7.01"
+    assert primary_item("9.01") == "other"
+    assert primary_item("") == "other"

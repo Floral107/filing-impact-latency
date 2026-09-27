@@ -51,6 +51,7 @@ import statsmodels.api as sm
 from event_latency.models.hazard import (
     _design, hazard_grid, hazard_grid_design, to_person_period,
 )
+from event_latency.models.hazard import curves_from_params as _timing_curves
 
 _EPS = 1e-12
 _W_CLIP = 1e-3   # keeps the cure logit finite when there is no cure fraction
@@ -205,3 +206,18 @@ def _em(
         cure=cure, timing=timing, features=list(features), horizon=horizon,
         loglik=path, n_iter=iteration, converged=converged, init_used=init_censored,
     )
+
+
+def curves_from_params(
+    frame: pd.DataFrame,
+    features: list[str],
+    horizon: int,
+    cure_params: pd.Series,
+    timing_params: pd.Series,
+) -> np.ndarray:
+    """Overall S(t|x) rebuilt from saved coefficients -- reproduces
+    `MixtureCure.survival_curves` without the fitted objects."""
+    Xc = _cure_design(frame, features)[list(cure_params.index)].to_numpy()
+    pi = 1.0 / (1.0 + np.exp(-(Xc @ cure_params.to_numpy())))
+    su = _timing_curves(frame, features, horizon, timing_params)
+    return (1.0 - pi)[:, None] + pi[:, None] * su

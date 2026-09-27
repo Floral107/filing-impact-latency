@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from event_latency.models.cure import fit_mixture_cure
+from event_latency.models.cure import curves_from_params, fit_mixture_cure
 
 H = 12        # tests check behaviour, not precision; H=35 costs 3x the rows
 
@@ -135,3 +135,11 @@ def test_early_censoring_is_scored_at_its_own_bar_not_at_the_horizon():
     frame.loc[early, "observed"] = False
     fit = fit_mixture_cure(frame, FEATURES, H, inits=FAST)
     assert fit.susceptible_prob(frame).mean() == pytest.approx(0.5, abs=0.08)
+
+
+def test_curves_rebuilt_from_saved_params_match_the_fitted_model():
+    """Pickles are off-limits, so coefficients are what gets saved."""
+    frame = _simulate(600, 0.8, 0.5, seed=21)
+    fit = fit_mixture_cure(frame, FEATURES, H, inits=FAST)
+    rebuilt = curves_from_params(frame, FEATURES, H, fit.cure.params, fit.timing.params)
+    assert np.allclose(rebuilt, fit.survival_curves(frame))

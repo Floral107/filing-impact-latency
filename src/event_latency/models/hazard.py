@@ -162,3 +162,16 @@ def expected_duration(curves: np.ndarray) -> np.ndarray:
 def risk_score(curves: np.ndarray) -> np.ndarray:
     """Higher = resolves sooner. The negated restricted mean."""
     return -expected_duration(curves)
+
+
+def curves_from_params(
+    frame: pd.DataFrame, features: list[str], horizon: int, params: pd.Series
+) -> np.ndarray:
+    """S(t|x) rebuilt from saved coefficients, without the fitted object.
+
+    Walk-forward fits are expensive and pickles are off-limits, so coefficients
+    are persisted instead; this reproduces `survival_curves` from them.
+    """
+    X = hazard_grid_design(frame, features, horizon)[list(params.index)].to_numpy()
+    h = 1.0 / (1.0 + np.exp(-(X @ params.to_numpy())))
+    return np.cumprod(1.0 - h.reshape(len(frame), horizon + 1), axis=1)

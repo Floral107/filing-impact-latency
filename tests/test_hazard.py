@@ -4,7 +4,7 @@ import pytest
 
 from event_latency.models.hazard import (
     BUCKET_NAMES,
-    bar_bucket, expected_duration, fit_discrete_hazard, risk_score,
+    bar_bucket, curves_from_params, expected_duration, fit_discrete_hazard, risk_score,
     survival_curves, to_person_period,
 )
 
@@ -185,3 +185,10 @@ def test_a_short_horizon_fits_without_a_singular_design():
     frame = _synthetic(n=400, effect=0.5, horizon=8)
     result = fit_discrete_hazard(to_person_period(frame, FEATURES), FEATURES, horizon=8)
     assert np.isfinite(result.params).all()
+
+
+def test_curves_rebuilt_from_saved_params_match_the_fitted_model():
+    frame = _synthetic(n=300, effect=0.8)
+    result = fit_discrete_hazard(to_person_period(frame, FEATURES), FEATURES)
+    assert np.allclose(curves_from_params(frame, FEATURES, 35, result.params),
+                       survival_curves(result, frame, FEATURES, 35))

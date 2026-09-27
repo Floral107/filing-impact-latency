@@ -128,3 +128,28 @@ def group_baseline(
     overall = float(frame["observed"].mean())
     usable = rates.where(counts >= MIN_GROUP, overall)
     return target[by].map(usable).fillna(overall).to_numpy(dtype=float)
+
+
+def km_on_grid(durations, observed, horizon: int) -> np.ndarray:
+    """Kaplan-Meier S(t) at every bar t = 0..horizon: the no-covariate prediction."""
+    curve = km_curve(durations, observed)
+    idx = np.searchsorted(curve.index.to_numpy(), np.arange(horizon + 1), side="right") - 1
+    return np.where(idx >= 0, curve.to_numpy()[np.maximum(idx, 0)], 1.0)
+
+
+def group_km_curves(
+    train: pd.DataFrame, by: str, apply_to: pd.DataFrame, horizon: int
+) -> np.ndarray:
+    """Per-group Kaplan-Meier curves estimated on `train`, one row per `apply_to` event.
+
+    The item baseline as a full survival curve rather than a single rate, so it can
+    be scored with the same Brier and calibration machinery as the models. Groups
+    seen fewer than MIN_GROUP times in training get the overall curve.
+    """
+    overall = km_on_grid(train["duration_bars"], train["observed"], horizon)
+    curves = {
+        name: km_on_grid(part["duration_bars"], part["observed"], horizon)
+        for name, part in train.groupby(by)
+        if len(part) >= MIN_GROUP
+    }
+    return np.vstack([curves.get(g, overall) for g in apply_to[by]])

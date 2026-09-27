@@ -45,6 +45,15 @@ from event_latency.features.pit import Feature, assert_point_in_time, before, la
 # event; 5.07 (shareholder votes) is frequent but not price-moving.
 TRACKED_ITEMS = ("2.02", "7.01", "8.01", "5.02", "1.01")
 
+# The columns a model sees, named explicitly so a new dataset column can never
+# become a feature by accident -- the point-in-time guarantee rests on every
+# feature having come through `build`. `in_session` is left out: the dataset is
+# in-session only, so it is constant there.
+MODEL_FEATURES = tuple(f"item_{c.replace('.', '_')}" for c in TRACKED_ITEMS) + (
+    "n_items", "hour_of_day", "day_of_week", "is_friday",
+    "runup_5d", "runup_20d", "abnormal_volume", "realised_vol_20d", "log_dollar_volume",
+)
+
 
 def event_features(t0: pd.Timestamp, items: str) -> dict[str, Feature]:
     """From the filing itself. Known exactly at t0, so no slicing is needed."""

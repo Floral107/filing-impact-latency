@@ -4,7 +4,7 @@ import pytest
 
 from event_latency.models.baselines import (
     concordance, constant_baseline, decile, group_baseline, group_rates,
-    km_at, km_curve, km_median,
+    group_km_curves, km_at, km_curve, km_median, km_on_grid,
 )
 
 
@@ -126,3 +126,20 @@ def test_out_of_sample_rates_ignore_the_labels_they_are_scored_on():
 
     leaky = lambda t: group_baseline(pd.concat([train, t]), "item", 35)[len(train):]
     assert not np.allclose(leaky(test), leaky(flipped))
+
+
+def test_km_on_grid_matches_km_at_at_every_bar():
+    frame = _frame(seed=3)
+    grid = km_on_grid(frame.duration_bars, frame.observed, 35)
+    for t in (0, 1, 7, 20, 35):
+        assert grid[t] == pytest.approx(km_at(frame.duration_bars, frame.observed, t))
+
+
+def test_group_km_curves_give_small_groups_the_overall_curve():
+    train = _frame(seed=4)
+    curves = group_km_curves(train, "item", train, 35)
+    rare = (train.item == "rare").to_numpy()
+    assert np.allclose(curves[rare], km_on_grid(train.duration_bars, train.observed, 35))
+    part = train[train.item == "2.02"]
+    assert np.allclose(curves[(train.item == "2.02").to_numpy()],
+                       km_on_grid(part.duration_bars, part.observed, 35))

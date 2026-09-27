@@ -1282,3 +1282,179 @@ event censored early by a later filing says little about whether it would ever
 resolve, so the ridge between "never resolves" and "resolves slowly" flattens
 further. That is the correct censoring doing its job, not a bug -- but it means the
 timing predictions in three folds come from fits that had not settled.
+
+### Step 4 - Detection, scored properly: it ranks, its probabilities barely beat the baseline, and the clock is back
+
+The same five purged folds, now scored with metrics that respect censoring
+(`eval/metrics.py`) instead of the C-index alone. `eval/walkforward.py` saves each
+fold's out-of-sample survival curves and coefficients to Parquet, so evaluation
+never refits. **Reproduction gate passed:** the saved predictions give the
+committed C-indices for all three models to four decimals, and curves rebuilt from
+the saved coefficients match the fitted ones exactly.
+
+**The metrics.** AUC(t) (Uno et al. 2007): the chance an event resolved by bar t is
+ranked above one known unresolved through t. Brier score (Graf et al. 1999): squared
+error of the predicted probability, averaged over bars 0-35 as the integrated Brier
+score (IBS). Both weight each event by 1 / P(still being watched) so that events cut
+off early are stood in for by comparable ones. Testing them turned up two problems:
+
+1. **Censoring depends on item type.** A later filing cuts off 32% of Item 7.01
+   events and 29% of 8.01s, against 16% of earnings, and item type also predicts
+   resolution. The weights are now estimated within each primary item (Gerds &
+   Schumacher 2006). In simulation a single pooled censoring curve missed by
+   0.006-0.007 and per-group curves by at most 0.001. On the real data the choice
+   moves AUC(35) by about 0.005 and changes no conclusion.
+2. **An estimator bias of my own.** The censoring curve counted an event that
+   resolved in bar v as still at risk of being cut off in bar v -- the usual
+   reverse-KM default. Whether its window would have ended there is unknowable.
+   Across 8 seeds that biased every Brier score low by 0.0005-0.0019, three to six
+   seed-standard-deviations; excluding those events removes it. A hand-computed test
+   pins the corrected value (2/3 where the old rule gave 3/4).
+
+**Results, mean over the five folds** (weights by item; BSS = share of the
+no-covariate Brier error removed):
+
+| model | AUC bar 0 | AUC bar 6 | AUC bar 13 | AUC bar 35 | IBS | BSS |
+|---|---|---|---|---|---|---|
+| Kaplan-Meier, no covariates | 0.500 | 0.500 | 0.500 | 0.500 | 0.06644 | - |
+| item Kaplan-Meier | 0.633 | 0.652 | 0.634 | 0.646 | 0.06477 | 2.3% |
+| discrete hazard | 0.638 | 0.672 | 0.670 | 0.664 | 0.06442 | 2.6% |
+| mixture-cure | 0.674 | 0.684 | **0.685** | 0.676 | 0.06423 | 2.8% |
+
+Mixture-cure against the item baseline, paired over folds:
+
+| | difference | folds better | p | 95% CI, days resampled |
+|---|---|---|---|---|
+| AUC bar 0 | +0.041 | 5/5 | 0.054 | |
+| AUC bar 6 | +0.031 | 4/5 | 0.18 | [-0.010, +0.069] |
+| AUC bar 13 | **+0.051** | **5/5** | **0.001** | |
+| AUC bar 35 | +0.031 | 3/5 | 0.14 | [-0.010, +0.070] |
+| IBS | -0.00054 | 3/5 | 0.37 | [-0.0016, +0.0005] |
+
+The four bars were fixed before scoring (they match the hazard buckets). Only AUC
+at bar 13 survives a Bonferroni correction over the ten model-by-metric tests. It
+is also where the deconvolution put the edge of the signal: essentially all impact
+arrives within two sessions, so crossings in bars 14-35 are mostly noise and dilute
+AUC(35).
+
+**What that means.** The model *ranks* filings by their chance of showing an
+impact within two sessions better than item type alone. Its *probabilities* are no
+more accurate than the item baseline's. The Brier score is dominated by the base
+rate, and the base rate moves between periods: in fold 1 the observed rate was 5.1%
+against about 10% predicted by every model, and all of them, baseline included,
+lost to the no-covariate curve there. Pooled calibration is fine: deciles track the
+diagonal, top decile 0.228 predicted vs 0.217 observed.
+
+**Slices** (AUC at bar 35, risk ranked within fold):
+
+| slice | resolve rate | AUC cure | 95% CI |
+|---|---|---|---|
+| within 2.02 / 7.01 / 8.01 / 5.02 | 3-16% | 0.61-0.65 | 0.50-0.80 |
+| liquidity: high / mid / low | 7.4 / 7.9 / 9.0% | 0.73 / 0.75 / **0.58** | low: [0.51, 0.65] |
+| volatility: low / mid / high | 6.4 / 7.9 / 10.0% | 0.76 / 0.72 / **0.59** | high: [0.52, 0.66] |
+| filed 9:30-10:30 / 10:30-14:00 / 14:00-16:00 | **12.3 / 8.2 / 4.2%** | 0.67 / 0.65 / 0.59 | |
+| Mon-Thu / Friday | 8.8 / 5.5% | 0.67 / 0.64 | |
+| same-day events in sample: 1-5 / 6-15 / >15 | 8.6 / 8.1 / 7.9% | 0.78 / 0.66 / 0.72 | |
+
+Within one item type, where the baseline is a constant, the model still ranks at
+0.61-0.65, so the other features carry information. The illiquid and most volatile
+names resolve *most* often yet are ranked worst. My hypothesis: their fat tails
+make more band crossings noise. The test is the placebo exit rate by liquidity
+tercile, not yet run. Filings in the last two hours resolve at 4.2%, below the
+band's 5% false-exit rate, so on average they show no detectable impact at all. The
+congestion slice is flat, with a weak proxy (events per day in this sample, not the
+whole market), so it says nothing for or against Hirshleifer, Lim & Teoh (2009).
+
+**What drives it.** Permutation importance, as the drop in AUC(35) when a feature is
+shuffled in the test fold: filing items +0.099 (Item 2.02 alone +0.096); liquidity,
+volume and volatility together +0.040; hour of day +0.030 (5/5 folds); Friday
++0.016; everything else near zero. The hazard model agrees.
+
+The mixture-cure coefficients cannot be read. Between the converged folds (0-1) and
+the unconverged ones (2-4) they flip sign: Item 2.02 +0.50, +0.38 then -0.06, -0.30,
+-0.43; Friday -0.26, -0.22 then +0.30, +0.31, +0.32. The unconverged fits slid along
+the ridge and moved effects from "whether" into "when". Their predicted curves are
+still good -- the data pin S(t), not its split -- but the signs are read from the
+plain hazard model, which converges every time:
+
+| feature | sign, 5 folds | literature |
+|---|---|---|
+| Item 2.02 | + in 5/5 | earnings announcements move prices (Beaver 1968; Ball & Brown 1968) -- consistent |
+| Friday | - in 5/5 | weaker immediate response to Friday announcements (DellaVigna & Pollet 2009) -- same direction, but theirs is earnings and immediate-vs-delayed; ours is all 8-Ks over five sessions |
+| hour of day | - in 5/5 | no behavioural prior; see the reading below |
+| abnormal volume | + in 5/5 | attention (Barber & Odean 2008 use it as a proxy) -- or stale news; see below |
+| log dollar volume | + in 5/5, small | Hong, Lim & Stein (2000) is a claim about *timing*, which is not detectable here |
+
+**Reading the 20 worst predictions** against their filings and prices.
+
+*Resolved, but ranked least likely (10):*
+- **Real, large, invisible to the features (5).** The item types are not tracked:
+  - POWW completed a business sale (2.01) and rallied 27%;
+  - TAIT voluntarily delisted (3.01) and fell 44% at Monday's open;
+  - SKYE signed a merger (5.01, eight items in all);
+  - OESX got a listing notice (3.01);
+  - ACON terminated an at-the-market offering (1.02).
+
+  Four were filed on Friday afternoons, so the Friday and late-hour priors pushed
+  them down.
+- **Real collapse after a reverse split (1).** AEON, 1-for-72. A trading halt
+  removed a day of bars, so its "bar 0" is two days after the filing.
+- **Data artifact (1).** IDAI: a 1-for-15 reverse split that Yahoo never adjusted.
+  Price x14.5 while share volume fell /19 in one day, in the daily and the hourly
+  series alike, recorded as a +1,425% impact.
+- **Somebody else's news (2).**
+  - BGLC: +263% a week after a CFO appointment, on 400x volume.
+  - TZOO: +27% at the open three days after an option grant, on 58x volume; the
+    next 8-K arrived at 11:58 that day.
+- **Noise (1).** CSX moved +2% on an executive departure, a plausible false exit.
+
+*Watched all 35 bars, never resolved, but ranked most likely (10):* **8 are stale
+news.** The press release came out before the filing:
+- the evening before (FCF, AMST, RRC);
+- five days before (CPSH);
+- before the open that day (NVR, INM, MAIN, TTD).
+
+The reaction sat in the opening bar, before bar 0, so "no impact" is the correct
+label and the model's confidence is misplaced. The other 2 (TNON, ACON) are
+microcaps with 28-38% daily volatility, where the band is too wide to cross.
+
+**So the clock is back.** The model's second-strongest signal, hour of day, is at
+least partly a measure of how stale t0 is. A first-hour filing is often the formal
+copy of a morning press release. After it, the price either keeps moving (detected)
+or has finished by the open (a false alarm). Decision 15's opening-bar check
+cannot see this, because a first-hour filing shares the opening bar. High pre-event
+volume behaves the same way: in CPSH, INM, AMST and TNON it came from news released
+days before the filing.
+
+**Data checks the reading prompted** (scans over all 4,921 events):
+- **Unadjusted splits.** An unadjusted split leaves dollar volume flat while price
+  and share volume move by the same big factor. One clear case (IDAI), plus three
+  resolved labels on ambiguous steps -- TAIT is one, and its filing confirms a real
+  crash. Too rare to move the aggregates; a guard at label time would catch the
+  clear ones.
+- **Missing hourly bars.** 11.7% of label windows span more than six sessions
+  because untraded hours have no bar. They resolve at 3.8% vs 8.7%. Bars are
+  counted by position, so in those windows "bar n" is later than n trading hours.
+  That matters for timing more than for detection.
+- **Later filings in the same session.** 21 of the 399 resolutions share a session
+  with a later 8-K. 13 are fine by design: sibling filings minutes apart, or later
+  filings after the close. 6-8 (~2%) are plausibly the later filing's news credited
+  to the earlier one:
+  - its press release went out before the 8-K (TZOO, MGEE, MNTS);
+  - or the same-first-bar rule let a 15:45 filing share bar 0 with a pre-market
+    filing the next morning, 17 hours apart (ABAT, DBGI).
+
+**What would make these conclusions wrong.**
+- The weights assume that within an item type, being cut off is unrelated to the
+  outcome. A company that files *because* its price moved breaks that, in an
+  unknown direction.
+- About 2-3% of resolved labels are questionable, concentrated among the
+  surprises.
+- Part of the ranking skill is predicting whether stale news is still moving,
+  which is not the filing's own impact.
+
+**CORRECTION to step 3's headline.** "Detection is now established" holds as ranking
+(C-index; AUC within two sessions, 5/5 folds). It does not hold for probabilities,
+which are no better than the item baseline's, and part of the ranking rests on
+filing time. The precise claim: *which in-session filings will show an impact within
+two sessions can be ranked better than by item type alone.*

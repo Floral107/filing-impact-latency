@@ -1,7 +1,7 @@
 # SPEC — Event → Price-Impact Latency Model
 
 **Status:** Phases 0-4 complete, Phase 5 (evaluation) in progress. Running log in [NOTES.md](NOTES.md).
-Latest result: **detection** is predictable — the mixture-cure model beats the item baseline in 5/5 purged folds (p = 0.012). **Per-event timing** is not detectably predictable once the sample is cleaned (ρ ≈ +0.08, CI includes zero).
+Latest result: **detection** ranks — the mixture-cure model orders filings by their chance of an impact within two sessions better than item type alone (AUC +0.05, 5/5 purged folds, p = 0.001), but its probabilities are no more accurate than the item baseline's, and part of the ranking rests on filing time. **Per-event timing** is not detectably predictable (ρ ≈ +0.08, CI includes zero).
 
 **Problem.** For a US-listed stock, an information event arrives at `t0`. Predict the
 **latency**: how long after `t0` the abnormal price move materialises. Output is a
@@ -81,6 +81,7 @@ Values marked *v0* are the superseded daily-resolution design, kept for the reco
 | 13 | **Intraday noise band** | Per-slot **cumulative variance profile**, not `σ·√n`. | Slot 0 carries the overnight gap (~17.5h of calendar risk in one bar) and the last slot spans 30 min. Bars are not exchangeable. |
 | 14 | **Evaluation protocol** | Expanding **walk-forward**, 5 folds after a 30% training block, cut between calendar dates, **10-day purge** before each boundary. Baselines and standardisation fitted on training rows only; uncertainty by **resampling days**. | A single row-position cut split a trading day, let 58 training labels read test-period prices, and via a concatenated baseline scored the item baseline on its own test labels (0.6351 reported vs 0.6253 clean). |
 | 15 | **Sample cleaning** | A later filing from the same company **censors** the event at the bar before its own first bar. An event is **dropped** if the session's opening bar, wholly before t0, had already moved more than `quiet_open_z` = 2 sd. **Non-operating filers are dropped**, including SIC 6221 commodity pools. | From the hand-audit: 9.6% of detected impacts sat at or after a later filing; 28.5% of in-session earnings opening bars cleared 2 sd against 4.0% in placebo windows; USO's "impact" was the oil price. |
+| 16 | **Detection metrics** | Time-dependent AUC (Uno) and integrated Brier score (Graf), weighted by 1/P(still watched) with that probability estimated **within each primary item**; an event resolving in a bar is out of that bar's censoring risk set. Reported next to the C-index, never instead of it. | The C-index only ranks and blends detection with timing. A later filing cuts off 32% of 7.01s against 16% of earnings, so one pooled censoring curve misweights; the reverse-KM tie default biased Brier low by up to 0.002 in simulation. |
 
 **Sensitivity axes:** `k` (or the target false-exit rate) × `H`. *Not yet run for v1.*
 
@@ -88,8 +89,8 @@ Values marked *v0* are the superseded daily-resolution design, kept for the reco
 
 1. **Null simulation.** **Done** — placebo windows at daily and hourly resolution; `k` is calibrated on them.
 2. **Arcsine check** on time-to-peak \|CAR\|, as a diagnostic. **Not done.**
-3. **Literature replication** — continuation-signed drift, stronger in small caps, on Fridays (DellaVigna–Pollet), on congested days (Hirshleifer–Lim–Teoh). **Not done properly:** coefficient signs only, and `is_friday` points the DellaVigna–Pollet way with no power (p = 0.45).
-4. **Hand-audit 10 events** end to end, plotted. **Not done** — skipped when the project pivoted to intraday.
+3. **Literature replication** — continuation-signed drift, stronger in small caps, on Fridays (DellaVigna–Pollet), on congested days (Hirshleifer–Lim–Teoh). **Partly done, for detection:** hazard signs over 5 folds — Item 2.02 +, Friday − (DellaVigna–Pollet direction), abnormal volume +; congestion slice flat on a weak proxy. The drift and small-cap claims are about timing, which is not detectable here.
+4. **Hand-audit 10 events** end to end, plotted. **Done** (Phase 5 step 2), and the 20 worst detection predictions read against their filings (step 4).
 5. **Kaplan–Meier gate.** **Done, fired** — S(H) plateaus at 0.906; mixture-cure built.
 6. **Null test on the models.** **Done** — labels shuffled within weeks collapse out-of-sample C to 0.509.
 
@@ -97,7 +98,9 @@ Values marked *v0* are the superseded daily-resolution design, kept for the reco
 
 | Item | Why deferred | Revisit at |
 |---|---|---|
-| **Press-release vs filing timestamp gap.** *Mitigated by decision 15:* events whose opening bar had already moved before t0 are dropped. First-hour filings share the opening bar with the filing and stay unchecked; timestamps inside EX-99.1 would close it. | The opening-bar check covers every filing after 10:30. | if first-hour filings matter |
+| **Press-release vs filing timestamp gap.** *Mitigated by decision 15* for filings after 10:30. First-hour filings share the opening bar and stay unchecked — and 8 of the 10 most confident false alarms are stale news of exactly this kind. Timestamps inside EX-99.1 would close it. | The opening-bar check covers every filing after 10:30. | **next** |
+| **Label data defects**: an unadjusted split recorded as an impact (1 clear case of 4,921); label windows stretched by missing hourly bars (11.7%); a later filing's pre-filing news credited to an earlier event, or a 15:45 filing sharing bar 0 with the next morning's pre-market filing (~2% of resolutions). | Each is rare or bears on timing more than detection. | the next dataset rebuild |
+| **Untracked high-impact items** (2.01, 3.01, 5.01, 3.03/5.03) | Half of the ten worst misses were such filings; each item is rare. | with a larger sample |
 | High-π basin of the mixture-cure model | The timing result was evaluated only in the low-π basin; the high-π basin fit the full data better. Slow to converge. | Phase 5 |
 | Valid standard errors for mixture-cure coefficients | EM passes fractional weights as `freq_weights`, inflating N; needs Louis' method or a refitting bootstrap. | Phase 5 |
 | Point-in-time market cap (the universe filter) | Needs XBRL shares outstanding | when size matters |

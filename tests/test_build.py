@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from event_latency.features.build import (
-    build, event_features, price_features, to_frame,
+    MODEL_FEATURES, build, event_features, price_features, to_frame,
 )
 from event_latency.features.pit import Feature, assert_point_in_time
 
@@ -139,3 +139,8 @@ def test_an_untraded_name_is_rejected_not_returned_as_nan():
 def test_features_are_finite_for_a_tradeable_name():
     f = price_features(_bars(), T0)
     assert all(np.isfinite(x.value) for x in f.values())
+
+
+def test_the_model_sees_exactly_what_build_produced_minus_in_session():
+    """A feature the model sees must have come through `build`, and vice versa."""
+    assert set(build(T0, "2.02,9.01", _bars())) == set(MODEL_FEATURES) | {"in_session"}
