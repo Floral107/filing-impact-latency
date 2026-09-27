@@ -1117,3 +1117,86 @@ What would make it wrong or smaller than it looks:
 3. Day clustering turned out to matter little for resolved events (~1.7 per day),
    so event-level and day-level intervals barely differ. The dependence concern
    was real; its size here is small.
+
+### Step 2 - Hand-audit and the clock check (the label is faithful; its clock is not)
+
+The Phase 2 verification the brief asked for and I skipped: ten events plotted end
+to end, plus a systematic check of whether `acceptanceDateTime` is the moment the
+information actually reached the market. Figure: `data/interim/hand_audit.png`.
+
+**The labelling code is faithful.** Recomputing every label found **1 of 5,725**
+differing from the stored value (0.02%, a duration only, from the pct_change
+fill fix). In all ten plotted panels the exit marker sits exactly where the path
+leaves the band.
+
+**But movement before t0 is far above the null**, against matched placebo windows
+(same ticker, same slot of day, clear of every 8-K):
+
+| bar | real mean \|z\| | placebo | diff, 95% CI (days) | real \|z\|>2 | placebo |
+|---|---|---|---|---|---|
+| -1 | 1.167 | 0.714 | +0.453 [+0.399,+0.504] | 14.3% | 4.8% |
+| -2 | 1.019 | 0.722 | +0.297 [+0.240,+0.366] | 10.2% | 5.1% |
+| -3 | 0.941 | 0.734 | +0.207 [+0.164,+0.250] | 9.7% | 5.0% |
+| -7 | 0.818 | 0.726 | +0.093 [+0.059,+0.129] | 7.0% | 5.0% |
+
+The placebo column is a clean null (5% of bars beyond 2 sd, as it should be), which
+is itself a check that the per-slot normalisation works. The excess decays with
+distance but is still there a full session before the filing.
+
+**The sharpest version: the event day's opening bar**, for filings after 10:30, so
+the open lies wholly before t0. A press release before the open with the 8-K
+furnished later that morning is exactly the pattern that would show here:
+
+| group | n | real \|z\| | placebo | \|z\|>2 real | placebo | direction, 95% CI |
+|---|---|---|---|---|---|---|
+| all items | 4,537 | 1.17 | 0.67 | 13.4% | 4.4% | -0.56 [-1.12,-0.03] |
+| **2.02 earnings** | 910 | **1.82** | 0.67 | **28.5%** | 4.0% | -0.35 [-1.14,+0.36] |
+| all but 2.02 | 3,627 | 1.01 | 0.67 | 9.6% | 4.5% | -0.66 [-1.44,+0.01] |
+
+**For in-session earnings filings the market has usually already moved at the
+open, before the 8-K exists.** Nearly a third of those opening bars clear two
+standard deviations against 4% in placebo windows. The magnitude evidence is
+overwhelming; the *direction* evidence is weak (pooled CI barely excludes zero,
+and for 2.02 it includes zero), so what the label detects after the filing is not
+cleanly the same news continuing, nor cleanly its reversal.
+
+This matters out of proportion to the event count: **2.02 supplies 213 of the 595
+detected impacts (36%)**, and it is the item whose clock is most clearly wrong.
+
+Direction by item shows the pooled bar -1 effect (+0.55) is **7.01 Reg FD**, not
+earnings: 7.01 n=125, bar -1 **+1.22 [+0.48,+2.04]**; 2.02 n=212, bar -1 +0.23
+[-0.25,+0.70]. Bar -1 contains t0, so for Reg FD the reaction begins within
+minutes of acceptance -- inside the bar the label deliberately discards.
+
+**Contamination by a later filing**, which the hand-audit caught first (EME's
+"impact at bar 4" is the next morning's opening gap, most likely the following
+day's earnings, not the 5.02 officer filing):
+
+| | |
+|---|---|
+| window contains a later 8-K from the same filer | 1,468 of 5,725 (25.6%) |
+| detected impact at or after that later filing | 57 of 595 (9.6%) |
+
+By item the detected-and-contaminated share is worst exactly where the audit found
+it: **5.02 18 of 57 (32%)**, 8.01 12 of 96, 7.01 15 of 125, 1.01 5 of 52, 2.02 4 of
+213. Phase 2e (overlapping events) was specified in the brief and never built.
+
+**Filer type.** SEC `entityType` marks 102 events (1.8%) as non-operating, mostly
+closed-end funds, with a low 3.9% exit rate. It does **not** catch USO, the oil
+ETF the audit turned up, which is typed "operating" with SIC "Commodity Contracts
+Brokers & Dealers" -- its 35-bar "impact" is the October 2024 oil rally. Small in
+count; SIC is the field that would catch it, not entityType.
+
+**What the audit changes.** The label faithfully records where the path leaves the
+band. What it cannot do is guarantee the path is the filing's own reaction. Three
+identified defects, in order of how much of the detected sample they touch:
+
+1. the clock starts after the information for in-session earnings (36% of detections),
+2. a later filing's reaction is attributed to the earlier one (9.6% of detections),
+3. non-operating filers whose abnormal return is a commodity (~2% of events).
+
+None of this invalidates the labelling code; all of it bears on what the timing
+result of +0.128 is measuring.
+
+**Minor:** the audit's text table truncates its label column at 24 characters, so
+USO's "impact detected at bar 35" printed as "bar 3". The figure is correct.
