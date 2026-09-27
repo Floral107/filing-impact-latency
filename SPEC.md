@@ -1,7 +1,7 @@
 # SPEC — Event → Price-Impact Latency Model
 
 **Status:** Phases 0-4 complete, Phase 5 (evaluation) in progress. Running log in [NOTES.md](NOTES.md).
-Latest result: per-event timing is weakly predictable (ρ = +0.128 out of sample, walk-forward) — only once "whether" and "when" are modelled separately.
+Latest result: **detection** is predictable — the mixture-cure model beats the item baseline in 5/5 purged folds (p = 0.012). **Per-event timing** is not detectably predictable once the sample is cleaned (ρ ≈ +0.08, CI includes zero).
 
 **Problem.** For a US-listed stock, an information event arrives at `t0`. Predict the
 **latency**: how long after `t0` the abnormal price move materialises. Output is a
@@ -80,6 +80,7 @@ Values marked *v0* are the superseded daily-resolution design, kept for the reco
 | 12 | **Intraday bars** | **Hourly**, 7 bars/session. Cache accumulates across fetches and rescales on splits. | Yahoo serves 730 days and refuses older ranges; the window slides, so uncached history is lost permanently. |
 | 13 | **Intraday noise band** | Per-slot **cumulative variance profile**, not `σ·√n`. | Slot 0 carries the overnight gap (~17.5h of calendar risk in one bar) and the last slot spans 30 min. Bars are not exchangeable. |
 | 14 | **Evaluation protocol** | Expanding **walk-forward**, 5 folds after a 30% training block, cut between calendar dates, **10-day purge** before each boundary. Baselines and standardisation fitted on training rows only; uncertainty by **resampling days**. | A single row-position cut split a trading day, let 58 training labels read test-period prices, and via a concatenated baseline scored the item baseline on its own test labels (0.6351 reported vs 0.6253 clean). |
+| 15 | **Sample cleaning** | A later filing from the same company **censors** the event at the bar before its own first bar. An event is **dropped** if the session's opening bar, wholly before t0, had already moved more than `quiet_open_z` = 2 sd. **Non-operating filers are dropped**, including SIC 6221 commodity pools. | From the hand-audit: 9.6% of detected impacts sat at or after a later filing; 28.5% of in-session earnings opening bars cleared 2 sd against 4.0% in placebo windows; USO's "impact" was the oil price. |
 
 **Sensitivity axes:** `k` (or the target false-exit rate) × `H`. *Not yet run for v1.*
 
@@ -96,7 +97,7 @@ Values marked *v0* are the superseded daily-resolution design, kept for the reco
 
 | Item | Why deferred | Revisit at |
 |---|---|---|
-| **Press-release vs filing timestamp gap.** The wire release can precede the 8-K, so `acceptanceDateTime` may be later than the information. **Now central:** every v1 event is in-session, where the gap falls inside trading hours and shifts the latency clock directly. Checks: abnormal movement in the bars *before* t0; timestamps inside EX-99.1. | Mostly invisible at daily resolution; v1 made it matter. | **Phase 5, next** |
+| **Press-release vs filing timestamp gap.** *Mitigated by decision 15:* events whose opening bar had already moved before t0 are dropped. First-hour filings share the opening bar with the filing and stay unchecked; timestamps inside EX-99.1 would close it. | The opening-bar check covers every filing after 10:30. | if first-hour filings matter |
 | High-π basin of the mixture-cure model | The timing result was evaluated only in the low-π basin; the high-π basin fit the full data better. Slow to converge. | Phase 5 |
 | Valid standard errors for mixture-cure coefficients | EM passes fractional weights as `freq_weights`, inflating N; needs Louis' method or a refitting bootstrap. | Phase 5 |
 | Point-in-time market cap (the universe filter) | Needs XBRL shares outstanding | when size matters |
@@ -120,7 +121,7 @@ later, essentially all of it within two sessions.
 curve (implied S(H) 0.86–0.90 against Kaplan–Meier's 0.899) far more tightly than its
 split into "never resolves" and "resolves slowly" (π anywhere from 0.11 to 0.52
 across starting values). A single fitted π is one point in a poorly determined
-range, and the timing result is conditional on the basin it was fitted in.
+range, and the timing result is conditional on the basin it was fitted in. Correct censoring at later filings made it worse: an event cut off early says little about whether it would ever resolve, and EM stopped converging in three of five walk-forward folds (π drifting to 0.23–0.37).
 
 **Daily resolution cannot answer the research question.** Measured against a
 placebo null: at the calibrated k, **79.8% of detected real events resolve on day

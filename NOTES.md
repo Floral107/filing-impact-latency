@@ -1200,3 +1200,85 @@ result of +0.128 is measuring.
 
 **Minor:** the audit's text table truncates its label column at 24 characters, so
 USO's "impact detected at bar 35" printed as "bar 3". The figure is correct.
+
+### Step 3 - Cleaning the sample: detection firms up, the timing signal does not survive
+
+Three rules from the hand-audit, applied where labels are made (SPEC decision 15):
+censor an event at the bar before a later filing's first bar; drop it if the
+session's opening bar, wholly before t0, had already moved more than 2 sd; drop
+filers that are not operating companies (including SIC 6221 commodity pools).
+
+| | before cleaning | after |
+|---|---|---|
+| in-session events | 5,725 | 4,921 |
+| tickers | 1,508 | 1,381 |
+| detected impacts | 595 (10.4%) | 399 (8.1%) |
+| dropped: market moved at the open, before t0 | - | 594 |
+| dropped: not an operating company | - | 305 |
+| kept, censored early by a later filing | - | 1,304 |
+
+**A model bug the first rule exposed.** The mixture-cure likelihood scored every
+censored event with survival through the full horizon -- harmless while all
+censoring was at H, wrong the moment it is not. An event cut off at bar 2 was
+counted as strong evidence that it never resolves. Regression test: with 60% of
+windows ended early, the old code fitted **pi = 0.308 against a true 0.5**. Each
+event is now scored at its own last bar, which reduces to the old code at H.
+
+**Walk-forward on the cleaned sample** (same protocol, five purged folds):
+
+| fold | test from | C item | C hazard | C cure | C shuffled | cure EM |
+|---|---|---|---|---|---|---|
+| 0 | 2024-12-31 | 0.6153 | 0.6264 | 0.6353 | 0.4370 | converged, pi 0.095 |
+| 1 | 2025-04-29 | 0.5845 | 0.6181 | 0.6189 | 0.5483 | converged, pi 0.095 |
+| 2 | 2025-08-15 | 0.6500 | 0.6312 | 0.6718 | 0.5775 | **not converged**, pi 0.226 |
+| 3 | 2025-12-22 | 0.6464 | 0.6702 | 0.7120 | 0.5040 | **not converged**, pi 0.318 |
+| 4 | 2026-05-04 | 0.6603 | 0.7303 | 0.6998 | 0.5056 | **not converged**, pi 0.372 |
+| **mean** | | **0.6313** | **0.6553** | **0.6676** | **0.5145** | |
+
+**Detection is now established.** Mixture-cure beats the clean item baseline in
+**5 of 5** folds, +0.0363, paired **t = 4.42, p = 0.012** -- the first time any model
+in this project has significantly beaten the baseline. The plain hazard model:
++0.0239, 4 of 5, p = 0.17. The null still collapses (0.51). Cleaning raised every
+C-index, baseline included: removing volatile-open days, funds and misattributed
+impacts made "will this filing move the price" more predictable, not less.
+
+**The timing signal does not survive.** 270 resolved out-of-sample events on 180
+days:
+
+| model | rho | 95% CI (days) | permutation p |
+|---|---|---|---|
+| mixture-cure, timing part | +0.0815 | [-0.043, +0.208] | 0.176 |
+| plain hazard | -0.0311 | [-0.162, +0.091] | 0.626 |
+
+**Artifact or lost power?** Both, and they can be separated. Holding the
+*pre-cleaning* model's predictions fixed and splitting the 410 events the +0.128
+came from by what cleaning did to each:
+
+| subset | n | rho, pre-cleaning model |
+|---|---|---|
+| all (the original result) | 410 | **+0.128** [+0.011, +0.234] |
+| dropped by cleaning | 112 | +0.012 |
+| re-censored by a later filing | 30 | +0.132 |
+| **survived unchanged** | 268 | **+0.080** [-0.050, +0.216] |
+
+On the surviving events the old model scores +0.080, the same as the cleaned model's
++0.082 -- so cleaning did not destroy a signal. But the pooled +0.128 exceeded
+**both** of its main parts, which can only happen when the parts differ
+systematically: contaminated events resolve faster, and the model could tell them
+apart from clean ones. **About a third of the original correlation was that
+between-group gap -- contamination structure, not latency.** What remains, ~+0.08,
+is unconfirmed under either model. Detecting it at 80% power needs **~1,224
+resolved events**, three times the whole cleaned sample's 399.
+
+**CORRECTION to Phase 5 step 1.** "Timing is weakly predictable after all" does
+not survive cleaning. The honest statement: any per-event timing signal is at most
+small (~0.08), undetectable at this sample size. All five folds point positive
+(+0.022, +0.139, +0.056, +0.048, +0.176) -- suggestive, not evidence, and three of
+those five come from unconverged fits.
+
+**Identification got worse, as it should have.** EM stopped converging in folds 2-4
+after 1,000 iterations, pi drifting to 0.23-0.37 against 0.095 in folds 0-1. An
+event censored early by a later filing says little about whether it would ever
+resolve, so the ridge between "never resolves" and "resolves slowly" flattens
+further. That is the correct censoring doing its job, not a bug -- but it means the
+timing predictions in three folds come from fits that had not settled.
