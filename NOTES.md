@@ -1458,3 +1458,205 @@ days before the filing.
 which are no better than the item baseline's, and part of the ranking rests on
 filing time. The precise claim: *which in-session filings will show an impact within
 two sessions can be ranked better than by item type alone.*
+
+### Step 5 - Closing the timestamp gap: the news, not the filing
+
+Step 4's reading showed that 8 of the 10 most confident false alarms were stale news:
+the press release had gone out before the 8-K, either on an earlier day or before
+the open. Decision 15's opening-bar check could not see either case. It skips
+first-hour filings, and it knows nothing of dates. Two rules close the gap, both
+applied where labels are made (SPEC decision 15, extended).
+
+**1. The overnight gap, for first-hour filings.** A 09:45 filing shares the opening
+bar with the market's first hour, so that bar cannot be checked. The overnight gap
+-- previous close to the day's first trade -- lies wholly before t0, and it is
+exactly where a pre-market press release shows. It gets its own market model
+(stock gaps on SPY gaps over the estimation window), so a market-wide gap is not
+held against the event. Days without a 09:30 bar are not checked, because a thin
+stock's first trade can come after t0. Calibrated against 1,093 placebo mornings --
+09:45 on a random morning of the same stock, clear of any 8-K:
+
+| \|abnormal gap\| > 2 sd | trips | resolved when it trips | otherwise |
+|---|---|---|---|
+| placebo mornings | **3.9%** | | |
+| first-hour filings, all | 18.8% | 34.5% | 7.8% |
+| first-hour earnings | **36.9%** | 42.3% | 14.2% |
+
+The placebo rate matches the opening-bar check's 4.0-4.4%, so the chance of
+dropping an event by luck stays level through the day. The last two columns are
+the finding: **a first-hour filing whose price had already gapped resolved four to
+five times as often** -- much of the first hour's "detected impact" was the
+morning's news continuing.
+
+**2. A press release from an earlier day.** The 8-K usually says when its news went
+out, in near-standard wording: "On January 27, 2026, the Company issued a press
+release ...". `edgar/releases.py` reads the primary document (one request per
+filing, cached). It takes only dates tied to a public disclosure: a press, news or
+earnings release; "announced", "reported" or "released"; a conference call or
+webcast. It ignores dates more than a week old, because a furnished release reaches
+EDGAR within four business days, so an older date is a reference to earlier news. An
+event is dropped if the latest such date is before t0's day.
+
+Validated on all 4,921 events before rebuilding:
+
+| | |
+|---|---|
+| release date found | 2.02: 94%; 7.01: 53%; 8.01: 56%; 1.01, 5.02 and others: 28-36% |
+| flagged stale | 635 events (12.9%), the same share in the first hour and later |
+| agreement with EDGAR's cover-page date, pure earnings filings | 687 of 717 (95.8%) |
+| stale events resolving | 5.7%, vs 8.5% for the rest |
+
+For a pure 2.02 filing the cover page's "date of earliest event" is the
+announcement date itself, so it is an independent check. The disagreements, read
+one by one:
+- **Parser misses (11).** Late filers outside the one-week window, and wording
+  like "On the same date, ...".
+- **Parser "false alarms" (19).** The cover page's fault, not the parser's: GLPI,
+  PEBO and others put the filing date on the cover while their own text says the
+  release or the call was earlier.
+
+A random 20 of the stale calls all read as genuine earlier-day disclosures.
+
+**Two parser errors found by that check, fixed before the rebuild:**
+- ABBV's July guidance update cites "the guidance it announced on April 25", and
+  SJT's filing mistypes its release year. This is why dates more than a week old
+  are ignored.
+- Filings that furnish a *conference call* transcript -- "On May 2, 2025, SB
+  Financial Group hosted a conference call and webcast" -- were missed. A call is
+  itself a public disclosure, so calls and webcasts now count.
+
+**The rebuild.** Both rules applied where labels are made; nothing else changed.
+
+| | before | after |
+|---|---|---|
+| in-session events | 4,921 | **4,105** (1,274 tickers) |
+| detected impacts | 399 (8.1%) | **297 (7.2%)** |
+| dropped: market moved at the open, before t0 | 594 | 806 (+212 from the gap) |
+| dropped: news out on an earlier day | - | 604 |
+| kept, censored early by a later filing | 1,304 | 1,096 |
+
+The counts reconcile exactly (4,921 - 212 - 604 = 4,105). **A quarter of the impacts
+the step-3 cleaning had left (102 of 399) were news that reached the market before
+the filing.** Across both rounds of cleaning, detected impacts fell from 595 to 297.
+
+**The project's answer, re-checked on the final sample.** The Phase 2 deconvolution
+(57% of in-session impact in the first hour, the rest within two sessions) ran
+before any cleaning, against one pooled set of random placebo windows. Redone with
+the two improvements the later work called for:
+- placebos matched per event (same stock, same bar of the day, clear of every 8-K,
+  put through the same moved-before-t0 check);
+- the observed exit distribution taken as 1 - Kaplan-Meier, so events cut off by a
+  later filing count only for the bars they were watched. The mixture identity
+  holds for cumulative incidence, so the bin masses feed the same `deconvolve`.
+
+| signal share | Phase 2 | new method, before the fix | **final** | after 10:30 | 09:30-10:30 |
+|---|---|---|---|---|---|
+| bar 0 | 57.0% | 50.4% | **55.3%** [46.2, 65.4] | 60.3% | 39.4% [22.3, 56.9] |
+| bars 1-6 | 34.8% | 39.5% | **38.1%** | 34.6% | 49.4% |
+| bars 7-13 | 8.2% | 10.1% | **6.6%** [0, 13.4] | 5.2% | 11.2% |
+| bars 14+ | 0.0% | 0.0% | **0.0%** [0, 0] | 0.0% | 0.0% |
+| p (share of exits that are signal) | 55.8% | 59.7% | **49.8%** | 47.8% | 57.2% |
+
+**The answer holds.** About half of an in-session filing's impact shows in the
+first counted hour, most of the rest within the next six trading hours, and none
+after two sessions. First-hour filings stay slower even after the fix, but on 787
+events their intervals are too wide to separate them from the rest.
+
+**A misfit worth recording.** The clipped negative mass rose from 0.024 to 0.160,
+because real events exit late *less* often than the placebo null implies:
+
+| exits in bars 14-35 | |
+|---|---|
+| real events, Kaplan-Meier | 0.90% |
+| real events watched all 35 bars | 0.98% |
+| matched placebo windows | 1.50% |
+
+Censoring is not the cause, since fully watched events show the same deficit. The
+quiet stretches after real filings are simply calmer than placebo stretches, so the
+placebo rate F overstates real events' noise, and p = (R - F)/R understates the
+signal share. Pinning p instead so that the late bin holds no signal gives p of
+about 0.70 and a split of 50 / 41 / 9 / 0 -- the same answer. **Between a third and
+a half of detected in-session impacts are noise**, and the timing split does not
+depend on which.
+
+**The models, refitted on the final sample.** Same protocol: five purged folds,
+2,865 out-of-sample events, 199 resolved.
+
+| fold | test from | n / resolved | C item | C hazard | C cure | C shuffled | cure EM |
+|---|---|---|---|---|---|---|---|
+| 0 | 2025-01-03 | 569 / 44 | 0.6037 | 0.6439 | 0.6385 | 0.5099 | not converged |
+| 1 | 2025-04-28 | 573 / 26 | 0.6334 | 0.6038 | 0.6075 | 0.4586 | converged, 50 iters |
+| 2 | 2025-08-13 | 579 / 45 | 0.6342 | 0.5915 | 0.6361 | 0.5084 | converged, 971 |
+| 3 | 2025-12-17 | 577 / 48 | 0.6472 | 0.6914 | 0.6680 | 0.4432 | converged, 918 |
+| 4 | 2026-04-30 | 567 / 36 | 0.6618 | 0.7207 | 0.7096 | 0.6336 | not converged |
+| **mean** | | | **0.6361** | **0.6503** | **0.6519** | **0.5107** | |
+
+Mixture-cure vs the item baseline: +0.0159, better in 4/5 folds, **p = 0.29**
+(it was +0.0363, p = 0.012). The time-dependent metrics agree, fold means:
+
+| | AUC bar 0 | bar 6 | bar 13 | bar 35 | IBS | BSS |
+|---|---|---|---|---|---|---|
+| item KM | 0.630 | 0.657 | 0.652 | 0.636 | 0.05843 | 2.3% |
+| hazard | 0.661 | 0.668 | 0.669 | 0.656 | 0.05883 | 1.4% |
+| mixture-cure | 0.697 | 0.672 | 0.673 | 0.651 | 0.05866 | 1.6% |
+
+None of the ten model-vs-baseline tests is significant. The best is AUC at bar 0,
++0.066, 4/5, p = 0.17, and every day-resampled interval includes zero. On the Brier
+score both models are now slightly *worse* than the item baseline. The null test
+still collapses (0.511), though one fold's shuffled model scores 0.63: with 26-48
+resolved events per test fold, a single fold's C moves by +-0.08 on chance alone.
+
+**CORRECTION to steps 3 and 4: detection beyond filing type does not survive the
+fix.** Before it, the features beat item type on C (p = 0.012) and on AUC within two
+sessions (+0.051, p = 0.001). With the clock right they add +0.016 of C (p = 0.29)
+and nothing to probability accuracy. **The model's edge was largely learning to
+spot stale news:**
+- Hour of day, the second-strongest driver (+0.030 AUC when shuffled), is now
+  +0.003.
+- The first hour's resolution rate falls from 12.3% to 8.4%, the same as midday
+  (8.3%).
+- None of the ten most confident false alarms is an earlier-day release any more.
+
+What survives, with signs from the plain hazard model, which converges in every
+fold:
+- **Filing type.** Shuffling it costs 0.09-0.10 AUC, and Item 2.02 is positive in
+  5/5 folds. Earnings resolve two to three times as often as anything else.
+- **Friday.** Negative in 5/5, resolving 4.2% vs 8.0%, importance +0.03 in 5/5 --
+  the DellaVigna-Pollet direction.
+- **Abnormal pre-event volume.** Positive in 5/5, +0.018.
+- **Liquidity and volatility shape detectability.** AUC is 0.70-0.72 for liquid,
+  calm names and 0.57 for illiquid, volatile ones, even though the latter resolve
+  most often.
+
+The mixture-cure's split into "whether" and "when" is again unreadable. Its
+converged folds changed (0 and 4 not converged now, 1-3 converged), and its
+cure-part coefficients flip sign between folds as before.
+
+**Timing, on the final sample.** 199 resolved events on 146 days:
+
+| model | rho | 95% CI (days) | permutation p |
+|---|---|---|---|
+| mixture-cure, timing part | +0.154 | [+0.002, +0.291] | 0.034 |
+| plain hazard | +0.035 | [-0.112, +0.174] | 0.64 |
+
+Per fold: +0.218 (not converged), +0.212, -0.075, +0.108, +0.387 (not converged).
+**On the three converged fits alone it is +0.059.** As in step 3, the two strongest
+folds are the two unsettled ones. This is the fourth look at this number (+0.099,
++0.128, +0.082, now +0.154). Every estimate has been positive, none robust, and four
+looks at a borderline p-value are not evidence. **Timing remains not detectably
+predictable.** Detecting rho = 0.15 at 80% power needs ~330 resolved events; this
+sample has 199.
+
+**The ten most confident false alarms, read again.** None is an earlier-day release
+(it was 4 of 10). What is left is what the rules cannot reach:
+- **5 same-day releases whose news was out before t0.** HFWA, UONE and WINA
+  released earnings that morning and the open was quiet. MRBK's release went out
+  about 30 minutes before the 8-K, inside the bar no check sees. INM moved in the
+  first minutes of trading.
+- **2 stale offerings the filing does not date.** CPSH and RANI.
+- **3 volatile microcaps with high pre-event volume.** TNON, SLE, AUMN.
+
+**Still open.** A same-day pre-market release with a quiet open; a release inside
+the hour before the filing; a later filing's pre-filing news (~2% of impacts); stale
+news the filing does not date. All four need the release's own timestamp, which a
+newswire has and EDGAR does not.

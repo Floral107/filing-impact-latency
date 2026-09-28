@@ -27,6 +27,27 @@ def _market(index):
     return s
 
 
+def _gaps(index):
+    """SPY's overnight gaps on the same calendar: small and independent."""
+    days = index.normalize().unique()
+    return pd.Series(np.random.default_rng(98).normal(0, 0.002, len(days)), index=days)
+
+
+def _gapped(gaps, seed=0):
+    """Hourly bars whose only large moves are the overnight gaps given, one per session."""
+    rng = np.random.default_rng(seed)
+    rows, price = [], 100.0
+    for d, gap in zip(pd.bdate_range("2023-01-02", periods=len(gaps)), gaps):
+        price *= 1 + gap
+        for s in range(7):
+            opened = price
+            price *= 1 + rng.normal(0, 0.002)
+            rows.append((d + pd.Timedelta(9.5 + s, "h"), opened, price))
+    ts, opens, closes = zip(*rows)
+    return pd.DataFrame({"open": opens, "close": closes, "high": closes, "low": closes,
+                         "volume": 1e6}, index=pd.DatetimeIndex(ts, tz=ET))
+
+
 def test_in_session_boundaries_are_half_open():
     assert in_session(pd.Timestamp("2024-03-06 09:30", tz=ET))
     assert in_session(pd.Timestamp("2024-03-06 15:59", tz=ET))
@@ -75,17 +96,23 @@ class _Client:
     """Stands in for EdgarClient: events are stubbed below; the filer's SEC
     classification is read from here."""
 
-    def __init__(self, entity="operating", sic="2834"):
+    def __init__(self, entity="operating", sic="2834", document=None):
         self.entity, self.sic = entity, sic
+        self.document = document or "<html>" + "The Company furnishes an exhibit. " * 10
 
     def submissions(self, cik):
         return {"entityType": self.entity, "sic": self.sic}
 
+    def fetch(self, url, validate):
+        validate(self.document)
+        return self.document
+
 
 def _stub_events(monkeypatch, pairs):
     import event_latency.dataset as ds
-    frame = pd.DataFrame({"t0": [p[0] for p in pairs], "items": [p[1] for p in pairs]})
-    monkeypatch.setattr(ds, "_events", lambda c, cik, start: (frame["t0"], frame["items"]))
+    frame = pd.DataFrame({"t0": [p[0] for p in pairs], "items": [p[1] for p in pairs],
+                          "accession": "0000000000-24-000001", "primary_document": "d8k.htm"})
+    monkeypatch.setattr(ds, "_events", lambda c, cik, start: frame)
 
 
 def test_outside_session_events_are_rejected_and_counted(monkeypatch):
@@ -96,7 +123,7 @@ def test_outside_session_events_are_rejected_and_counted(monkeypatch):
     ])
     h = _hourly()
     rows, rejected = rows_for_ticker(
-        _Client(), 1, "AAA", h, pd.DataFrame(), _market(h.index),
+        _Client(), 1, "AAA", h, pd.DataFrame(), _market(h.index), _gaps(h.index),
         k=3.49, horizon=35, est_sessions=120, gap_sessions=10, start="2023-01-01", quiet_open_z=2.0)
     assert rows == []
     assert rejected == {"outside session": 2}
@@ -106,7 +133,7 @@ def test_an_attachment_only_filing_is_rejected_before_any_price_work(monkeypatch
     _stub_events(monkeypatch, [(pd.Timestamp("2024-03-06 11:15", tz=ET), "9.01")])
     h = _hourly()
     rows, rejected = rows_for_ticker(
-        _Client(), 1, "AAA", h, pd.DataFrame(), _market(h.index),
+        _Client(), 1, "AAA", h, pd.DataFrame(), _market(h.index), _gaps(h.index),
         k=3.49, horizon=35, est_sessions=120, gap_sessions=10, start="2023-01-01", quiet_open_z=2.0)
     assert rows == [] and rejected == {"no material item": 1}
 
@@ -119,7 +146,7 @@ def test_every_rejection_carries_a_reason(monkeypatch):
     ])
     h = _hourly()
     _, rejected = rows_for_ticker(
-        _Client(), 1, "AAA", h, pd.DataFrame(), _market(h.index),
+        _Client(), 1, "AAA", h, pd.DataFrame(), _market(h.index), _gaps(h.index),
         k=3.49, horizon=35, est_sessions=120, gap_sessions=10, start="2023-01-01", quiet_open_z=2.0)
     assert sum(rejected.values()) == 2
     assert all(isinstance(r, str) and r for r in rejected)
@@ -151,7 +178,7 @@ def test_pre_event_z_uses_the_standard_deviation_of_each_bars_own_slot():
     hourly = pd.DataFrame({"close": [1.0, 1.0, 1.0]}, index=idx)
     profile = np.array([0.04**2, 0, 0, 0, 0, 0, 0.01**2])
     m = EventModel(anchor=2, ar=pd.Series([0.02, 0.02, 0.0], index=idx),
-                   profile=profile, slots=pd.Series([6, 0, 1], index=idx))
+                   profile=profile, slots=pd.Series([6, 0, 1], index=idx), window=idx)
     z = pre_event_z(hourly, m, n_before=2)
     assert z[0] == pytest.approx(0.5)
     assert z[1] == pytest.approx(2.0)
@@ -162,7 +189,7 @@ def test_pre_event_z_refuses_to_read_before_the_start_of_the_data():
 
     idx = pd.DatetimeIndex(["2024-03-06 09:30", "2024-03-06 10:30"], tz=ET)
     m = EventModel(anchor=1, ar=pd.Series([0.0, 0.0], index=idx),
-                   profile=np.ones(7), slots=pd.Series([0, 1], index=idx))
+                   profile=np.ones(7), slots=pd.Series([0, 1], index=idx), window=idx)
     with pytest.raises(ValueError, match="precede the anchor"):
         pre_event_z(pd.DataFrame({"close": [1.0, 1.0]}, index=idx), m, n_before=3)
 
@@ -196,7 +223,7 @@ def test_a_move_at_the_open_before_a_late_morning_filing_is_caught():
     t0 = _late_morning(h)
     m = event_model(h, _market(h.index), t0, 35, 120, 10)
     assert m.anchor == 150 * 7 + 2
-    assert opening_bar_moved(h, m, t0, 2.0)
+    assert opening_bar_moved(h, m, t0, 2.0, _gaps(h.index))
 
 
 def test_a_quiet_open_passes():
@@ -204,15 +231,56 @@ def test_a_quiet_open_passes():
 
     h = _hourly()
     t0 = _late_morning(h)
-    assert not opening_bar_moved(h, event_model(h, _market(h.index), t0, 35, 120, 10), t0, 2.0)
+    m = event_model(h, _market(h.index), t0, 35, 120, 10)
+    assert not opening_bar_moved(h, m, t0, 2.0, _gaps(h.index))
 
 
-def test_a_first_hour_filing_is_not_checked_because_it_shares_the_opening_bar():
+def _first_hour(h, session=150):
+    return h.index[session * 7] + pd.Timedelta(15, "m")             # 09:45
+
+
+def test_a_gap_at_the_open_before_a_first_hour_filing_is_caught():
+    """The opening bar holds minutes on both sides of a 09:45 filing, but the
+    overnight gap is wholly before it -- where a pre-market release shows."""
     from event_latency.dataset import event_model, opening_bar_moved
 
-    h = _hourly(shock=(150 * 7, 1.05))
-    t0 = h.index[150 * 7] + pd.Timedelta(15, "m")       # 09:45
-    assert not opening_bar_moved(h, event_model(h, _market(h.index), t0, 35, 120, 10), t0, 2.0)
+    h = _hourly(shock=(150 * 7, 1.05))                 # +5% from the day's first trade
+    t0 = _first_hour(h)
+    m = event_model(h, _market(h.index), t0, 35, 120, 10)
+    assert m.anchor == 150 * 7 + 1
+    assert opening_bar_moved(h, m, t0, 2.0, _gaps(h.index))
+
+
+def test_a_quiet_gap_before_a_first_hour_filing_passes():
+    from event_latency.dataset import event_model, opening_bar_moved
+
+    h = _gapped(np.random.default_rng(1).normal(0, 0.004, 200))
+    t0 = _first_hour(h)
+    assert not opening_bar_moved(h, event_model(h, _market(h.index), t0, 35, 120, 10), t0, 2.0,
+                                 _gaps(h.index))
+
+
+def test_a_market_wide_gap_is_not_held_against_the_stock():
+    """A stock gapping with the market -- a CPI surprise -- is not the filing's news."""
+    from event_latency.dataset import event_model, opening_bar_moved, session_gaps
+
+    rng = np.random.default_rng(3)
+    market = rng.normal(0, 0.004, 200)
+    market[150] = 0.05
+    h = _gapped(market + rng.normal(0, 0.001, 200))    # beta one on the gap
+    t0 = _first_hour(h)
+    m = event_model(h, _market(h.index), t0, 35, 120, 10)
+    assert not opening_bar_moved(h, m, t0, 2.0, session_gaps(_gapped(market, seed=1)))
+
+
+def test_a_day_without_a_0930_bar_is_not_checked():
+    """The first trade of a thin stock can come after a 09:45 filing."""
+    from event_latency.dataset import event_model, opening_bar_moved
+
+    h = _hourly(shock=(150 * 7, 1.05)).drop(index=_hourly().index[150 * 7])
+    t0 = _first_hour(_hourly())
+    m = event_model(h, _market(h.index), t0, 35, 120, 10)
+    assert not opening_bar_moved(h, m, t0, 2.0, _gaps(h.index))
 
 
 def _daily_for(h):
@@ -228,7 +296,7 @@ def _two_filings_same_day(monkeypatch, h):
     second = h.index[150 * 7 + 4] + pd.Timedelta(45, "m")    # 14:15, first bar 14:30
     _stub_events(monkeypatch, [(first, "2.02"), (second, "2.02")])
     return rows_for_ticker(
-        _Client(), 1, "AAA", h, _daily_for(h), _market(h.index),
+        _Client(), 1, "AAA", h, _daily_for(h), _market(h.index), _gaps(h.index),
         k=3.49, horizon=35, est_sessions=120, gap_sessions=10,
         start="2023-01-01", quiet_open_z=2.0)
 
@@ -254,10 +322,25 @@ def test_a_non_operating_filer_is_rejected_and_counted(monkeypatch):
     _stub_events(monkeypatch, [(_late_morning(h), "2.02")])
     for client in (_Client(entity="other"), _Client(sic="6221")):
         rows, counts = rows_for_ticker(
-            client, 1, "AAA", h, _daily_for(h), _market(h.index),
+            client, 1, "AAA", h, _daily_for(h), _market(h.index), _gaps(h.index),
             k=3.49, horizon=35, est_sessions=120, gap_sessions=10,
             start="2023-01-01", quiet_open_z=2.0)
         assert rows == [] and counts == {"not an operating company": 1}
+
+
+def test_a_filing_whose_press_release_went_out_the_day_before_is_dropped(monkeypatch):
+    """FCF's pattern: results released after one close, 8-K accepted at 09:42 next day."""
+    h = _hourly()
+    t0 = _late_morning(h)
+    _stub_events(monkeypatch, [(t0, "2.02")])
+    day_before = h.index[149 * 7].strftime("%B %d, %Y")
+    client = _Client(document=f"<p>On {day_before}, the Company issued a press release "
+                              "announcing its results for the quarter.</p>" + " " * 200)
+    rows, counts = rows_for_ticker(
+        client, 1, "AAA", h, _daily_for(h), _market(h.index), _gaps(h.index),
+        k=3.49, horizon=35, est_sessions=120, gap_sessions=10,
+        start="2023-01-01", quiet_open_z=2.0)
+    assert rows == [] and counts == {"press release out on an earlier day": 1}
 
 
 def test_primary_item_skips_the_attachment_marker():

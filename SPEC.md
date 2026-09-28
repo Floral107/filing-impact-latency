@@ -1,7 +1,7 @@
 # SPEC — Event → Price-Impact Latency Model
 
-**Status:** Phases 0-4 complete, Phase 5 (evaluation) in progress. Running log in [NOTES.md](NOTES.md).
-Latest result: **detection** ranks — the mixture-cure model orders filings by their chance of an impact within two sessions better than item type alone (AUC +0.05, 5/5 purged folds, p = 0.001), but its probabilities are no more accurate than the item baseline's, and part of the ranking rests on filing time. **Per-event timing** is not detectably predictable (ρ ≈ +0.08, CI includes zero).
+**Status:** Phases 0-5 complete, Phase 6 write-up in [REPORT.md](REPORT.md). Running log in [NOTES.md](NOTES.md).
+Latest result: an in-session filing's impact arrives fast -- about **half within the first counted hour**, essentially **none after two sessions** (deconvolved against matched placebos). **Whether** a filing moves the price is ranked mainly by its item type (C 0.64); once stale news is removed, the other features add no significant detection skill (+0.016 C, p = 0.29). **When** is not detectably predictable (rho +0.15, carried by unconverged fits; +0.06 on converged ones). Write-up: [REPORT.md](REPORT.md).
 
 **Problem.** For a US-listed stock, an information event arrives at `t0`. Predict the
 **latency**: how long after `t0` the abnormal price move materialises. Output is a
@@ -80,7 +80,7 @@ Values marked *v0* are the superseded daily-resolution design, kept for the reco
 | 12 | **Intraday bars** | **Hourly**, 7 bars/session. Cache accumulates across fetches and rescales on splits. | Yahoo serves 730 days and refuses older ranges; the window slides, so uncached history is lost permanently. |
 | 13 | **Intraday noise band** | Per-slot **cumulative variance profile**, not `σ·√n`. | Slot 0 carries the overnight gap (~17.5h of calendar risk in one bar) and the last slot spans 30 min. Bars are not exchangeable. |
 | 14 | **Evaluation protocol** | Expanding **walk-forward**, 5 folds after a 30% training block, cut between calendar dates, **10-day purge** before each boundary. Baselines and standardisation fitted on training rows only; uncertainty by **resampling days**. | A single row-position cut split a trading day, let 58 training labels read test-period prices, and via a concatenated baseline scored the item baseline on its own test labels (0.6351 reported vs 0.6253 clean). |
-| 15 | **Sample cleaning** | A later filing from the same company **censors** the event at the bar before its own first bar. An event is **dropped** if the session's opening bar, wholly before t0, had already moved more than `quiet_open_z` = 2 sd. **Non-operating filers are dropped**, including SIC 6221 commodity pools. | From the hand-audit: 9.6% of detected impacts sat at or after a later filing; 28.5% of in-session earnings opening bars cleared 2 sd against 4.0% in placebo windows; USO's "impact" was the oil price. |
+| 15 | **Sample cleaning** | A later filing from the same company **censors** the event at the bar before its own first bar. An event is **dropped** if the price had already moved more than `quiet_open_z` = 2 sd at the open, before t0 — the session's opening bar for a filing after it, the **overnight gap** for a filing inside it (days with no 09:30 bar unchecked) — or if **its filing says the news went out on an earlier day**: a press release, announcement or conference call dated within the week before t0's day. **Non-operating filers are dropped**, including SIC 6221 commodity pools. | From the hand-audit: 9.6% of detected impacts sat at or after a later filing; 28.5% of in-session earnings opening bars cleared 2 sd against 4.0% in placebo windows; USO's "impact" was the oil price. From the detection audit: 8 of the 10 most confident false alarms were stale news; first-hour earnings gaps clear 2 sd 36.9% of the time against 3.9% on placebo mornings. |
 | 16 | **Detection metrics** | Time-dependent AUC (Uno) and integrated Brier score (Graf), weighted by 1/P(still watched) with that probability estimated **within each primary item**; an event resolving in a bar is out of that bar's censoring risk set. Reported next to the C-index, never instead of it. | The C-index only ranks and blends detection with timing. A later filing cuts off 32% of 7.01s against 16% of earnings, so one pooled censoring curve misweights; the reverse-KM tie default biased Brier low by up to 0.002 in simulation. |
 
 **Sensitivity axes:** `k` (or the target false-exit rate) × `H`. *Not yet run for v1.*
@@ -92,14 +92,14 @@ Values marked *v0* are the superseded daily-resolution design, kept for the reco
 3. **Literature replication** — continuation-signed drift, stronger in small caps, on Fridays (DellaVigna–Pollet), on congested days (Hirshleifer–Lim–Teoh). **Partly done, for detection:** hazard signs over 5 folds — Item 2.02 +, Friday − (DellaVigna–Pollet direction), abnormal volume +; congestion slice flat on a weak proxy. The drift and small-cap claims are about timing, which is not detectable here.
 4. **Hand-audit 10 events** end to end, plotted. **Done** (Phase 5 step 2), and the 20 worst detection predictions read against their filings (step 4).
 5. **Kaplan–Meier gate.** **Done, fired** — S(H) plateaus at 0.906; mixture-cure built.
-6. **Null test on the models.** **Done** — labels shuffled within weeks collapse out-of-sample C to 0.509.
+6. **Null test on the models.** **Done** — labels shuffled within weeks collapse out-of-sample C to 0.511 on the final sample.
 
 ## Deliberately deferred
 
 | Item | Why deferred | Revisit at |
 |---|---|---|
-| **Press-release vs filing timestamp gap.** *Mitigated by decision 15* for filings after 10:30. First-hour filings share the opening bar and stay unchecked — and 8 of the 10 most confident false alarms are stale news of exactly this kind. Timestamps inside EX-99.1 would close it. | The opening-bar check covers every filing after 10:30. | **next** |
-| **Label data defects**: an unadjusted split recorded as an impact (1 clear case of 4,921); label windows stretched by missing hourly bars (11.7%); a later filing's pre-filing news credited to an earlier event, or a 15:45 filing sharing bar 0 with the next morning's pre-market filing (~2% of resolutions). | Each is rare or bears on timing more than detection. | the next dataset rebuild |
+| **Press-release vs filing timestamp gap.** *Closed by decision 15* for news out on an earlier day and for news that moved the open. Still open: a same-day pre-market release with a quiet open, and a *later* filing's release reaching the market before its own 8-K (~2% of impacts). | Needs the release's own time, which the filing does not carry. | with newswire timestamps |
+| **Label data defects**: an unadjusted split recorded as an impact (1 clear case of 4,921); label windows stretched by missing hourly bars (11.7%); a filing accepted after 15:30 sharing its first bar with the next morning's pre-market filing. | Each is rare or bears on timing more than detection. | the next dataset rebuild |
 | **Untracked high-impact items** (2.01, 3.01, 5.01, 3.03/5.03) | Half of the ten worst misses were such filings; each item is rare. | with a larger sample |
 | High-π basin of the mixture-cure model | The timing result was evaluated only in the low-π basin; the high-π basin fit the full data better. Slow to converge. | Phase 5 |
 | Valid standard errors for mixture-cure coefficients | EM passes fractional weights as `freq_weights`, inflating N; needs Louis' method or a refitting bootstrap. | Phase 5 |
@@ -115,10 +115,11 @@ Values marked *v0* are the superseded daily-resolution design, kept for the reco
 outside trading hours — more than 90% of material 8-Ks in the hourly window — the
 opening auction is the first moment the market can react, and it takes it: ~73–76%
 of detected impact lands in the first tradeable bar. Latency there is unobservable,
-not zero. **The measurable population is in-session filings:** 5,725 events across
-1,508 tickers, 595 with detected impact. Deconvolved against placebo windows (1,362
-in-session events), ~57% of their impact arrives within the first hour and ~43%
-later, essentially all of it within two sessions.
+not zero. **The measurable population is in-session filings:** after cleaning, 4,105 events
+across 1,274 tickers, 297 with detected impact. Deconvolved against matched placebo
+windows, about half of their impact is visible in the first counted hour (55%
+[46, 65]), most of the rest within the next six trading hours, and essentially none
+after two sessions.
 
 **The mixture's components are weakly identified.** The data pin the overall survival
 curve (implied S(H) 0.86–0.90 against Kaplan–Meier's 0.899) far more tightly than its
