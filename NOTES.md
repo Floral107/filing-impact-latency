@@ -1674,3 +1674,6 @@ unchanged (checked commit by commit), but **every commit hash changed**.
 set the client refuses to start, even for a run served entirely from the cache,
 rather than send the SEC a made-up contact. The test reads the real config file, so
 pasting an address back into it fails.
+
+**Name.** The GitHub repository is `filing-impact-latency`. The local folder
+(`market_delay_predict`) and the Python package (`event_latency`) keep their names.
