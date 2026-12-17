@@ -1,7 +1,8 @@
 edgar:
-  # SEC requires a real name + contact email here. Requests without one are
-  # served an "Undeclared Automated Tool" error page instead of data.
-  user_agent: "CHANGE_ME your.email@example.com"
+  # SEC requires a real name + contact email. Requests without one are served an
+  # "Undeclared Automated Tool" error page instead of data. This file is public,
+  # so the address comes from the SEC_USER_AGENT environment variable.
+  user_agent: "${SEC_USER_AGENT}"
   cache_dir: data/raw/edgar
 
 intraday:

@@ -15,6 +15,7 @@ exact bytes EDGAR returned then, not whatever it returns today.
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 from collections.abc import Callable
@@ -30,10 +31,11 @@ class EdgarClient:
     """Fetches EDGAR JSON, caching every response to disk."""
 
     def __init__(self, user_agent: str, cache_dir: Path | str) -> None:
+        user_agent = os.path.expandvars(user_agent)  # config holds "${SEC_USER_AGENT}"
         if "@" not in user_agent or "CHANGE_ME" in user_agent:
             raise ValueError(
-                "SEC requires a real contact in the User-Agent, e.g. "
-                "'Jane Doe jane@example.com'. Set edgar.user_agent in config/config.yaml."
+                "SEC requires a real contact in the User-Agent. Set the SEC_USER_AGENT "
+                "environment variable, e.g. 'Jane Doe jane@example.com'."
             )
         self._cache_dir = Path(cache_dir)
         self._last_request = 0.0

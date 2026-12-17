@@ -236,7 +236,7 @@ Most code-level bugs were silent rather than loud. Each was caught by a test wri
 
 ```bash
 uv sync
-uv run pytest                                      # 219 tests, about a minute single-threaded
+uv run pytest                                      # 220 tests, about a minute single-threaded
 uv run python -m event_latency.prices.cache_hourly # the hourly archive (see caveat)
 uv run python -m event_latency.dataset             # labelled in-session events
 uv run python -m event_latency.eval.walkforward    # purged walk-forward fits, saved as Parquet
@@ -246,7 +246,7 @@ uv run python scripts/deconvolution.py             # the latency distribution (S
 uv run python scripts/figure_latency.py            # Figure 2
 ```
 
-`config/config.yaml` holds every setting. The SEC requires a real contact email in its User-Agent. `scripts/gap_calibration.py` and `scripts/release_validation.py` validate the two timestamp rules of Section 4.
+`config/config.yaml` holds every setting but one. The SEC requires a real contact email in its User-Agent, so set the environment variable `SEC_USER_AGENT` first, e.g. to `Jane Doe jane@example.com`. `scripts/gap_calibration.py` and `scripts/release_validation.py` validate the two timestamp rules of Section 4.
 
 **Caveat: the price archive cannot be fully re-fetched.** Yahoo serves only the last 730 days of hourly bars, and this project accumulated its archive from October 2023. A fresh clone rebuilds only the most recent two years. Numbers quoted from earlier phases (the daily-data study, the first calibrations) come from the running log, not from these scripts.
 

@@ -1,11 +1,14 @@
 import json
+from pathlib import Path
 
 import pytest
+import yaml
 
 from event_latency.edgar.client import EdgarClient
 
 UA = "Test Runner test@example.com"
 URL = "https://data.sec.gov/submissions/CIK0000320193.json"
+CONFIG = Path(__file__).parents[1] / "config" / "config.yaml"
 
 
 def test_rejects_user_agent_without_a_real_contact(tmp_path):
@@ -13,6 +16,19 @@ def test_rejects_user_agent_without_a_real_contact(tmp_path):
         EdgarClient("CHANGE_ME your.email@example.com", tmp_path)
     with pytest.raises(ValueError):
         EdgarClient("no contact here", tmp_path)
+
+
+def test_contact_comes_from_the_environment_not_the_config_file(tmp_path, monkeypatch):
+    """The repository is public. Reading the real config file means this also
+    fails if someone pastes an address back into it."""
+    configured = yaml.safe_load(CONFIG.read_text())["edgar"]["user_agent"]
+
+    monkeypatch.setenv("SEC_USER_AGENT", UA)
+    assert EdgarClient(configured, tmp_path)._client.headers["User-Agent"] == UA
+
+    monkeypatch.delenv("SEC_USER_AGENT")
+    with pytest.raises(ValueError, match="SEC_USER_AGENT"):
+        EdgarClient(configured, tmp_path)
 
 
 def test_cache_path_mirrors_the_url(tmp_path):

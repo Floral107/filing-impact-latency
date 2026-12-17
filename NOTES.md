@@ -36,7 +36,7 @@ What was **rejected** and why:
 
 ## Phase 1 — Data acquisition
 
-### Step 1 — EDGAR client (commit 6b08c6f)
+### Step 1 — EDGAR client (commit 0eb0985)
 
 Polite cached client. 10 req/s ceiling, contact User-Agent, disk cache mirroring
 the URL path so it doubles as the resume mechanism and the reproducibility record.
@@ -1660,3 +1660,17 @@ sample has 199.
 the hour before the filing; a later filing's pre-filing news (~2% of impacts); stale
 news the filing does not date. All four need the release's own timestamp, which a
 newswire has and EDGAR does not.
+
+## Publication - the repository goes to GitHub
+
+**The contact email came out before the first push.** The repository is public, and
+the SEC User-Agent had put a personal address into `config/config.yaml`, and so into
+every commit. All 42 commits were rewritten: a placeholder in the config, the GitHub
+no-reply address as author. Names, dates, messages and every other line are
+unchanged (checked commit by commit), but **every commit hash changed**.
+
+**The address now comes from the `SEC_USER_AGENT` environment variable.**
+`config.yaml` holds `"${SEC_USER_AGENT}"` and `EdgarClient` expands it. If it is not
+set the client refuses to start, even for a run served entirely from the cache,
+rather than send the SEC a made-up contact. The test reads the real config file, so
+pasting an address back into it fails.
